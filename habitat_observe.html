@@ -139,7 +139,12 @@ function draw(){const c=document.getElementById('c').getContext('2d');c.clearRec
   if(t-a.vt<14){c.lineWidth=2.5;c.strokeStyle='hsl('+(a.vl*60)+',90%,45%)';c.beginPath();c.arc(a.x,a.y,7+(t-a.vt)*1.3,0,TAU);c.stroke();c.lineWidth=1}
   c.strokeStyle='rgba(120,120,120,.7)';c.beginPath();c.moveTo(a.x,a.y);c.lineTo(a.x+Math.cos(a.a)*9,a.y+Math.sin(a.a)*9);c.stroke()}
  const m=metrics();
- document.getElementById('st').innerHTML='tick <b>'+t+'</b> · groups <b>'+m.groups+'</b> · largest <b>'+m.big+'</b> · rhythm sync <b>'+m.sync.toFixed(2)+'</b> · ring-ness <b>'+m.ring.toFixed(2)+'</b><br>voices: tones in use <b>'+m.distinct+'</b> · top tone <b>'+(m.top*100|0)+'%</b> · in-group agreement <b>'+(m.gagree*100|0)+'%</b><br>population <b>'+ag.length+'/'+CAP+'</b> · births <b>'+births+'</b> · deaths <b>'+deaths+'</b> · newest generation <b>'+maxGen+'</b>';
+ const st=document.getElementById('st'); st.replaceChildren();          // XSS-proof: no innerHTML, values are text nodes
+ const B=v=>{const b=document.createElement('b');b.textContent=v;return b};
+ const add=(...xs)=>xs.forEach(x=>st.append(x)), br=()=>st.append(document.createElement('br'));
+ add('tick ',B(t),' · groups ',B(m.groups),' · largest ',B(m.big),' · rhythm sync ',B(m.sync.toFixed(2)),' · ring-ness ',B(m.ring.toFixed(2))); br();
+ add('voices: tones in use ',B(m.distinct),' · top tone ',B((m.top*100|0)+'%'),' · in-group agreement ',B((m.gagree*100|0)+'%')); br();
+ add('population ',B(ag.length+'/'+CAP),' · births ',B(births),' · deaths ',B(deaths),' · newest generation ',B(maxGen));
  if(m.ring>.8&&!ringLogged){ringLogged=true;log('ring-like group of '+m.big+' (sync '+m.sync.toFixed(2)+')')}
  if(m.ring<.4)ringLogged=false}
 function loop(){clearInterval(timer);timer=setInterval(()=>{if(run){for(let i=0;i<speed;i++)step();draw()}},50)}

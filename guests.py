@@ -398,12 +398,26 @@ poll();draw();
 
 # ------------------------------------------------------------------ HTTP bridge
 def serve(world, port, host="127.0.0.1"):
+    # SECURITY NOTE: this door binds to loopback (127.0.0.1) and is single-user by
+    # design -- it has no auth token, so it trusts every local process. That is fine
+    # on a personal machine. Do NOT bind it to a non-loopback host or expose it on a
+    # shared/multi-user box without first adding a shared-token check (see the Hearth
+    # viewer's X-Hearth-Token for the pattern), because any local program could
+    # otherwise join as a guest, speak, or drive visitors.
     install(world)
     class H(BaseHTTPRequestHandler):
         def log_message(s, *a): pass
+        def _sec(s, html=False):                                    # defence-in-depth response headers
+            s.send_header("X-Content-Type-Options", "nosniff")
+            s.send_header("X-Frame-Options", "DENY")
+            s.send_header("Referrer-Policy", "no-referrer")
+            if html:
+                s.send_header("Content-Security-Policy",
+                    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                    "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         def _send(s, code, obj):
             b = json.dumps(obj).encode(); s.send_response(code); s.send_header("Content-Type", "application/json")
-            s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+            s._sec(); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
         def _body(s):
             n = min(int(s.headers.get("Content-Length") or 0), 4096)
             try: return json.loads(s.rfile.read(n) or b"{}")
@@ -412,14 +426,14 @@ def serve(world, port, host="127.0.0.1"):
             u = urllib.parse.urlparse(s.path); q = urllib.parse.parse_qs(u.query)
             if u.path in ("/", "/index.html"):
                 b = VIEWER.encode(); s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8")
-                s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
+                s._sec(html=True); s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
             if u.path in ("/pencil", "/pencil_lab.html"):                 # the Pencil Lab: tune the pencil the beings draw with
                 try:
                     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pencil_lab.html"), "rb") as f: b = f.read()
                 except OSError:
                     return s._send(404, {"error": "pencil_lab.html is missing"})
                 s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8")
-                s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
+                s._sec(html=True); s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
             if u.path == "/state":
                 now = time.time()
                 h = _h()
