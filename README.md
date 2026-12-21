@@ -17,6 +17,8 @@ their needs and personalities, learn skills, remember, and have children with
 | `test_ternary.py` | Checks for `ternary.py` and the feelings in `habitat.py`. Run `python test_ternary.py` |
 | `pencil_lab.html` | The Pencil Lab: try the beings' pencil yourself (pressure, curve, grade, tilt, paper grain) and copy your settings into the habitat. Open it in any browser |
 | `perception_test.py` | Habitat Perception Experiment 001: shows an AI the same place four ways (picture, picture made of 1s and 0s, text grid map, plain words) and scores which way it understands best, for how many tokens. Run `python perception_test.py --selftest`, then `--model YOUR_MODEL` |
+| `classroom_sight.py` | Nora-style seeing for the digital classroom: a sight cone inside the room, a board read by a small vision model only when it changes, an optional webcam watcher for raised hands, and a watcher loop that lets the teacher stop mid-lesson. Run `python classroom_sight.py --demo` |
+| `test_classroom_sight.py` | Checks for `classroom_sight.py`. Run `python test_classroom_sight.py` |
 | `gallery_example.html` | A finished example gallery from a 30,000-tick world. Open it in any browser, no Python needed. Press *listen* to hear the songs |
 | `habitat_observe.html` | A separate browser experiment: do simple agents develop shared rhythm, "dialects," and groups? Open it in any browser |
 | `README_IF_YOU_FIND_THIS.txt` | A plain-language note for anyone who finds this archive later |
@@ -183,3 +185,17 @@ Every answer is saved to `perception_results.json`. Scenes come from seeds, so t
 - **Ordinary beings** answer from what they're doing and remember, if they have a radio. If they don't, the call says so.
 - **Outside AI programs** pick up calls with `GET /calls?name=NAME` and answer with `POST /answer {"name", "call", "answer"}`, without stopping their `/act` loop.
 - The same rules as chat apply: 18+ gate, no links or contact details, one call every few seconds, at most 3 calls waiting per guest, and a call drops after 2 minutes with no answer.
+
+## Classroom sight (added)
+Modeled on Nuance Labs' Nora, who watches and listens while she talks. A small computer can't run one giant model like hers, so `classroom_sight.py` stacks cheap senses and ties them together with a watcher loop:
+- **World sight**: what a being can see in the classroom, a cone in front of it that walls block. Comes as short words or a tiny text map, so any text model can use it.
+- **Board eyes**: when something new is drawn, a snapshot goes to a small Ollama vision model (`moondream`, `llava`, `gemma3`, `qwen2.5vl`). It only looks when the board changes, and at most every few seconds. With no model it just says something new is there, without guessing.
+- **Camera cues** (optional, off unless you add `--camera`): watches a webcam for a raised hand, nodding or looking away. Needs `pip install mediapipe opencv-python`. It can't tell who someone is, and frames are never saved or sent anywhere.
+- **Watcher**: the senses drop notices into it while the teacher talks. Between sentences the teacher checks it: a raised hand comes first, then the board, and small things wait for a pause.
+```
+python classroom_sight.py --demo                     # a short lesson with a pretend student, nothing needed
+python classroom_sight.py --demo --model moondream   # the board read by a real vision model
+python classroom_sight.py --demo --camera            # watch your real webcam for a raised hand
+python test_classroom_sight.py
+```
+If kids use the classroom, leave the camera off or keep everything on this computer, as it is by default.
