@@ -50,7 +50,9 @@ class Garden:
         self.trees = self.cat.get("trees", {})
         self.plants = self.cat.get("plants", {})     # shrubs, flowers, grasses, arid plants
         self.plots = {}          # place -> list of {id, key, kind, by, tick}
+        self.seed_bank = []      # seeds foraged off-world, waiting to be planted
         self._seq = 0
+        self._exotic_n = 0
 
     # ---- the catalog, for a chooser ----
 
@@ -133,6 +135,60 @@ class Garden:
             return self.plant(place, key, by=agent_name)
         except GardenError:
             return None
+
+    # ---- seeds from space: forage at a wonder, carry the seed home, plant it ----
+
+    def native_plants(self):
+        """Plants that occur in-world by default (everything except off-world finds)."""
+        return {k: v for k, v in self.plants.items() if not v.get("found_offworld")}
+
+    def offworld_plants(self):
+        return {k: v for k, v in self.plants.items() if v.get("found_offworld")}
+
+    _SYL_A = ["ae", "xi", "vol", "lu", "zan", "quo", "the", "ny", "or", "sel", "pha", "cy"]
+    _SYL_B = ["lara", "mir", "theon", "vash", "nel", "quane", "dros", "lyn", "sora", "pex"]
+
+    def generate_exotic(self, rng=None):
+        """Invent an ENTIRELY NEW plant species found off-world (original, procedural),
+        register it so it becomes plantable and drawable, and return its key."""
+        import random as _random
+        rng = rng or _random
+        self._exotic_n += 1
+        key = f"exotic_{self._exotic_n}"
+        name = (rng.choice(self._SYL_A) + rng.choice(self._SYL_B)).capitalize()
+        leaf = rng.choice(["#3f7f86", "#6a7fa0", "#48566b", "#3f8a7a", "#5a6f8a", "#4a7a6a"])
+        bloom = rng.choice(["#e7d79a", "#b7a9d6", "#6fd6cf", "#d68ab0", "#9ad6c0", "#e0a9d6"])
+        self.plants[key] = {
+            "name": name, "style": "space", "scenic": round(rng.uniform(0.55, 0.75), 2),
+            "size": rng.choice(["small", "mid"]), "glyph": rng.choice(["starbell", "driftmoss", "glowcap", "ringfern"]),
+            "palette": {"leaf": leaf, "bloom": bloom}, "functional": False, "found_offworld": True,
+            "affords": f"an unknown species carried back from a wonder; the first {name} ever seen in this world",
+        }
+        return key
+
+    def forage(self, agent_name, where="a wonder", rng=None, novelty=0.35):
+        """An inhabitant out in the wonders/outer space finds a seed and carries it home.
+        Mostly a known off-world species; sometimes (novelty) an all-new exotic one.
+        Adds the seed to the bank and returns it."""
+        import random as _random
+        rng = rng or _random
+        known = list(self.offworld_plants())
+        if not known or rng.random() < novelty:
+            key = self.generate_exotic(rng)
+        else:
+            key = rng.choice(known)
+        seed = {"species": key, "name": self.plants[key]["name"],
+                "found_by": agent_name, "where": where, "tick": int(time.time())}
+        self.seed_bank.append(seed)
+        return seed
+
+    def plant_seed(self, place, seed, by=None):
+        """Plant a foraged seed. Consumes it from the bank. Returns the planting record."""
+        if seed not in self.seed_bank:
+            raise GardenError("that seed isn't in the bank (forage it first)")
+        rec = self.plant(place, seed["species"], by=by or seed["found_by"])
+        self.seed_bank.remove(seed)
+        return rec
 
     def remove(self, place, plant_id):
         plot = self.plots.get(place, [])
@@ -246,3 +302,17 @@ if __name__ == "__main__":
     print(f"  scenic {v['scenic']} -> \"{v['feeling']}\"")
     for t in v["things"]:
         print(f"   - {t['name']} ({t['kind']}, by {t['planted_by']}): {t['affords']}")
+
+    # 3) seeds from space: forage at wonders, carry them home, plant them in the Grove
+    print("\nWren travels out to the wonders and brings seeds home:")
+    rng2 = random.Random(3)
+    for _ in range(3):
+        seed = g.forage("Wren", where="a ringed world", rng=rng2)
+        print(f"  found a seed: {seed['name']} (at {seed['where']})")
+    print("  Wren plants them back in The Grove:")
+    for seed in list(g.seed_bank):
+        rec = g.plant_seed("The Grove", seed)
+        print(f"   + planted {g._lookup(rec['key'])[1]['name']} "
+              f"-- {g._lookup(rec['key'])[1]['affords']}")
+    print(f"  The Grove now feels: \"{g.perceive('The Grove')['feeling']}\" "
+          f"(scenic {g.effective_scenic('The Grove'):.2f})")

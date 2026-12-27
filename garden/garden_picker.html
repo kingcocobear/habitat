@@ -194,12 +194,16 @@ const CAT = {
     "saguaro":        {"name": "Saguaro",         "style": "desert",  "scenic": 0.55,"size": "tall",  "glyph": "saguaro",    "palette": {"leaf": "#5f7e4f", "bloom": "#5f7e4f"}, "functional": false, "affords": "a tall armed cactus; an unmistakable desert landmark"},
     "barrel_cactus":  {"name": "Barrel Cactus",   "style": "desert",  "scenic": 0.4, "size": "small", "glyph": "barrel",     "palette": {"leaf": "#6a8a4f", "bloom": "#e0b63a"}, "functional": false, "affords": "a squat ribbed cactus; small, round, sometimes crowned with bloom"},
     "agave":          {"name": "Agave",           "style": "desert",  "scenic": 0.45,"size": "small", "glyph": "agave",      "palette": {"leaf": "#7f9a6a", "bloom": "#7f9a6a"}, "functional": false, "affords": "a rosette of grey-green blades; sharp, architectural, drought-hardy"},
-    "succulents":     {"name": "Succulent Cluster","style": "desert", "scenic": 0.35,"size": "small", "glyph": "succulent",  "palette": {"leaf": "#79997a", "bloom": "#c98aa6"}, "functional": false, "affords": "a low cluster of fleshy rosettes; tidy green jewels among the stones"}
+    "succulents":     {"name": "Succulent Cluster","style": "desert", "scenic": 0.35,"size": "small", "glyph": "succulent",  "palette": {"leaf": "#79997a", "bloom": "#c98aa6"}, "functional": false, "affords": "a low cluster of fleshy rosettes; tidy green jewels among the stones"},
+
+    "starbell":       {"name": "Starbell",         "style": "space",  "scenic": 0.7, "size": "mid",   "glyph": "starbell",   "palette": {"leaf": "#3f7f86", "bloom": "#e7d79a"}, "functional": false, "found_offworld": true, "affords": "a seed carried home from a wonder; pale bells that hold a faint light after dark -- nothing native looks like it"},
+    "driftmoss":      {"name": "Driftmoss",        "style": "space",  "scenic": 0.6, "size": "small", "glyph": "driftmoss",  "palette": {"leaf": "#6a7fa0", "bloom": "#b7a9d6"}, "functional": false, "found_offworld": true, "affords": "brought back from far away; soft violet-green clumps that seem to drift even when still"},
+    "glowcap":        {"name": "Glowcap",          "style": "space",  "scenic": 0.65,"size": "small", "glyph": "glowcap",    "palette": {"leaf": "#48566b", "bloom": "#6fd6cf"}, "functional": false, "found_offworld": true, "affords": "foraged off-world; a cap of cool cyan light on a pale stem, strange and calm"},
+    "ringfern":       {"name": "Ringfern",         "style": "space",  "scenic": 0.6, "size": "mid",   "glyph": "ringfern",   "palette": {"leaf": "#3f8a7a", "bloom": "#3f8a7a"}, "functional": false, "found_offworld": true, "affords": "a wonder's keepsake; fronds that curl into slow rings instead of leaves"}
   }
-}
-;
+};
 const ink="#2c2822";
-const STYLES=["zen","meadow","desert","cottage","night"];
+const STYLES=["zen","meadow","desert","cottage","night","space"];
 const SIZE_SCALE={large:1.5,tall:1.25,mid:1.05,small:0.86,area:1.1};
 const DECOR_CAP=8, DIMINISH=0.6, CEIL=1.0, COMFORT=0.8;
 
@@ -274,6 +278,10 @@ function plantInner(p){
     barrel:`<path d="M40 98 q0 -36 20 -36 q20 0 20 36 Z" ${S}/><path d="M50 96 V66 M60 98 V62 M70 96 V66" stroke="${dark(leaf)}" stroke-width="1.4"/><circle cx="60" cy="60" r="4" ${B} stroke-width="1"/>`,
     agave:`${[0,40,-40,75,-75,110,-110].map(a=>`<path d="M60 96 L${60+Math.round(40*Math.sin(a*Math.PI/180))} ${96-Math.round(52*Math.cos(a*Math.PI/180))} " stroke="${leaf}" stroke-width="5"/>`).join("")}<circle cx="60" cy="96" r="4" fill="${dark(leaf)}" stroke="none"/>`,
     succulent:`<circle cx="46" cy="86" r="12" ${S}/><circle cx="72" cy="88" r="11" ${S}/><circle cx="60" cy="74" r="13" ${S}/>${[[46,86],[72,88],[60,74]].map(([x,y])=>`<path d="M${x} ${y} l0 -8 M${x} ${y} l7 4 M${x} ${y} l-7 4" stroke="${dark(leaf)}" stroke-width="1.4"/>`).join("")}`,
+    starbell:`${[46,60,74].map((x,i)=>{const h=[58,52,60][i];return `<path d="M${x} 102 V${h}" stroke="${leaf}" stroke-width="3"/><path d="M${x-7} ${h} Q${x} ${h+16} ${x+7} ${h} Z" ${B} stroke-width="1.3"/><circle cx="${x}" cy="${h+4}" r="1.8" fill="#fff" stroke="none"/>`;}).join("")}`,
+    driftmoss:`<circle cx="46" cy="82" r="14" ${S}/><circle cx="73" cy="78" r="12" ${S}/><circle cx="60" cy="66" r="13" ${S}/>${[[46,82],[73,78],[60,66]].map(([x,y])=>`<circle cx="${x+4}" cy="${y-3}" r="2" ${B} stroke-width="0.8"/><circle cx="${x-5}" cy="${y+3}" r="1.5" ${B} stroke-width="0.8"/>`).join("")}`,
+    glowcap:`<path d="M54 102 Q60 76 66 102 Z" fill="#d9d3c6" stroke="${ink}" stroke-width="1.6"/><path d="M36 72 Q60 42 84 72 Z" ${B}/><circle cx="50" cy="64" r="2" fill="#fff" stroke="none"/><circle cx="68" cy="62" r="2" fill="#fff" stroke="none"/><circle cx="60" cy="57" r="2.4" fill="#fff" stroke="none"/>`,
+    ringfern:`<path d="M60 104 C60 74 58 54 60 34" stroke="${leaf}" stroke-width="2.4"/>${[0,1,2,3].map(i=>{const y=92-i*16,r=9-i*1.2,x=i%2?74:46;return `<circle cx="${x}" cy="${y}" r="${r}" stroke="${leaf}" stroke-width="2.2" fill="none"/><path d="M60 ${y} H${i%2?x-r:x+r}" stroke="${leaf}" stroke-width="1.6"/>`;}).join("")}<circle cx="60" cy="32" r="6" stroke="${leaf}" stroke-width="2.2" fill="none"/>`,
   };
   return M[p.glyph]||`<circle cx="60" cy="80" r="16" ${S}/>`;
 }

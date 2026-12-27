@@ -34,6 +34,28 @@ Everything here is **original**, inspired only by the general forms of a garden
 yours and commercial-safe. (The uploaded Zen Temple Set that sparked this is CC BY-NC-SA
 by Thingiverse user *Lrplana* and was deliberately **not** used or copied.)
 
+## Seeds from space
+When an inhabitant travels out to the wonders / outer space and finds flora, they can
+carry a seed home and plant it. In `garden.py`:
+- `forage(agent, where)` — find a seed at a wonder: usually a known off-world species
+  (the `space` style: Starbell, Driftmoss, Glowcap, Ringfern), sometimes an **all-new
+  exotic** invented on the spot (`generate_exotic`) and registered so it becomes
+  plantable and drawable — the first of its kind ever seen in the world.
+- `plant_seed(place, seed, by)` — plant a foraged seed back home (consumes it from the
+  seed bank). Off-world species don't occur natively; foraging is the only way they
+  enter a world (`native_plants()` vs `offworld_plants()`).
+
+## Art that remembers where it came from — `art_lineage.py`
+A separate additive helper (does not touch core) that fills the song record's existing
+`inspired` field from what a composer has actually heard, so an art history grows itself:
+- `choose_inspiration(artist, songbook, heard=...)` — pick the song that plausibly
+  inspired a new work (weighted by popularity, shared mood/subject, recency).
+- `lineage_of` / `describe_chain` — trace a song's chain of influence back to its root
+  (the "1,000 dominoes" made legible).
+- `roots()` (songs inspired by nothing) and `influence_counts()` (the influential works).
+One-line hookup when you extend past the freeze:
+`world.new_song(a, title, inst, inspired=choose_inspiration(a.name, world.songbook, heard=a.heard))`
+
 ## Wiring the areas into PLACES
 The garden areas are drop-in entries for `habitat.py`'s `PLACES`, but adding them edits
 the core — do that deliberately when you're ready to extend past the 6.2 freeze.
