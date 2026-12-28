@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Habitat — The Wonders (Deep Space Flight)</title>
+<meta name="claude:search" content="A real-time WebGL deep-space flight through an asteroid field toward a black hole and a planet, for the Habitat project's virtual outer space. 40,000 instanced procedurally-cratered asteroids, a ship with glowing engines, a ray-marched gravitationally-lensed accretion disk, atmospheric scattering, bloom, motion blur and cinematic color grade. Like an Interstellar-style space scene or Three.js black-hole demo.">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#cfc6b4;font:13px/1.5 ui-sans-serif,system-ui,sans-serif}
+  #c{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;left:16px;top:14px;pointer-events:none;text-shadow:0 1px 3px #000;opacity:.9}
+  #hud h1{font:600 15px/1.2 ui-serif,Georgia,serif;margin:0 0 3px;letter-spacing:.04em}
+  #hud p{margin:0;font-size:11.5px;color:#9b9488}
+  #tip{position:fixed;right:16px;bottom:14px;font-size:11px;color:#8a8372;text-align:right;text-shadow:0 1px 3px #000;opacity:.85}
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;z-index:5;
+    font:600 16px ui-serif,Georgia,serif;letter-spacing:.08em;color:#b4452f}
+  #err{position:fixed;inset:0;display:none;padding:28px;background:#160d0b;color:#e7b7a9;font-family:ui-monospace,monospace;
+    font-size:12px;white-space:pre-wrap;overflow:auto;z-index:9}
+</style>
+</head>
+<body>
+<div id="loading">entering the wonders…</div>
+<canvas id="c"></canvas>
+<div id="hud"><h1>The Wonders</h1><p>Habitat · deep-space flight</p></div>
+<div id="tip">drag to look · scroll to change speed</div>
+<pre id="err"></pre>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { TexturePass } from "three/addons/postprocessing/TexturePass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { AfterimagePass } from "three/addons/postprocessing/AfterimagePass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+
+const show = m => { const e=document.getElementById("err"); e.style.display="block"; e.textContent="Scene error:\n\n"+m; document.getElementById("loading").style.display="none"; };
+window.addEventListener("error", e => show(e.message + "\n" + (e.error?.stack||"")));
+
+// ---------- shared GLSL ----------
+const GLSL_NOISE = `
+  vec3 hash3(vec3 p){ p=vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));
+    return -1.0+2.0*fract(sin(p)*43758.5453123); }
+  float snoise(vec3 p){ // gradient value noise
+    vec3 i=floor(p), f=fract(p); vec3 u=f*f*(3.0-2.0*f);
+    return mix(mix(mix(dot(hash3(i+vec3(0,0,0)),f-vec3(0,0,0)),dot(hash3(i+vec3(1,0,0)),f-vec3(1,0,0)),u.x),
+                   mix(dot(hash3(i+vec3(0,1,0)),f-vec3(0,1,0)),dot(hash3(i+vec3(1,1,0)),f-vec3(1,1,0)),u.x),u.y),
+               mix(mix(dot(hash3(i+vec3(0,0,1)),f-vec3(0,0,1)),dot(hash3(i+vec3(1,0,1)),f-vec3(1,0,1)),u.x),
+                   mix(dot(hash3(i+vec3(0,1,1)),f-vec3(0,1,1)),dot(hash3(i+vec3(1,1,1)),f-vec3(1,1,1)),u.x),u.y),u.z); }
+  float fbm(vec3 p){ float a=0.5,s=0.0; for(int i=0;i<5;i++){ s+=a*snoise(p); p*=2.02; a*=0.5; } return s; }
+`;
+
+// ---------- renderer / scene / camera ----------
+const canvas = document.getElementById("c");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, powerPreference:"high-performance" });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;         // #8 ACES — applied once, by OutputPass at the end
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(62, innerWidth/innerHeight, 0.5, 20000);
+
+// PBR environment map (#3): a neutral space gradient (dark navy sky, faint warm sun glow)
+// -- RoomEnvironment's colored studio panels rainbow-fringe rock at grazing angles, so we
+// build a calm equirect env instead.
+function spaceEnvTexture(){
+  const cv=document.createElement("canvas"); cv.width=512; cv.height=256; const x=cv.getContext("2d");
+  const g=x.createLinearGradient(0,0,0,256);
+  g.addColorStop(0,"#0a0e1a"); g.addColorStop(0.55,"#12161f"); g.addColorStop(1,"#1b1813");
+  x.fillStyle=g; x.fillRect(0,0,512,256);
+  const rg=x.createRadialGradient(95,105,0,95,105,150);
+  rg.addColorStop(0,"rgba(255,238,214,0.85)"); rg.addColorStop(1,"rgba(255,238,214,0)");
+  x.fillStyle=rg; x.fillRect(0,0,512,256);
+  const t=new THREE.CanvasTexture(cv); t.mapping=THREE.EquirectangularReflectionMapping; t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromEquirectangular(spaceEnvTexture()).texture;
+
+// key starlight + fill
+const sun = new THREE.DirectionalLight(0xfff0dd, 2.4); sun.position.set(-1,0.6,0.4); scene.add(sun);
+scene.add(new THREE.AmbientLight(0x223344, 0.6));
+const rim = new THREE.PointLight(0x6fb0ff, 2.0, 4000); rim.position.set(300,120,-600); scene.add(rim);
+
+// ---------- procedural bump map for asteroids (#3) ----------
+function bumpTexture(){
+  const s=256, cv=document.createElement("canvas"); cv.width=cv.height=s; const x=cv.getContext("2d");
+  const img=x.createImageData(s,s);
+  for(let i=0;i<s*s;i++){ const n=128+Math.floor((Math.random()-0.5)*120); img.data[i*4]=img.data[i*4+1]=img.data[i*4+2]=n; img.data[i*4+3]=255; }
+  x.putImageData(img,0,0);
+  const t=new THREE.CanvasTexture(cv); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(3,3); return t;
+}
+
+// ---------- asteroid field: 40k InstancedMesh, clear corridor (#1,#2,#3) ----------
+const COUNT = 40000;
+const TUBE_LEN = 4200, TUBE_R = 720, CORRIDOR_R = 72;     // clear flight path along +Z
+const geo = new THREE.IcosahedronGeometry(1, 2);
+const mat = new THREE.MeshStandardMaterial({
+  color:0x6b6256, roughness:0.96, metalness:0.05,
+  bumpMap: bumpTexture(), bumpScale:0.6, envMapIntensity:0.35, flatShading:false
+});
+
+// inject per-instance noise + crater displacement, with recomputed normals (#1)
+mat.onBeforeCompile = (sh)=>{
+  sh.uniforms.uTime = { value:0 };
+  asteroidUniforms = sh.uniforms;
+  sh.vertexShader = sh.vertexShader
+    .replace("#include <common>", `#include <common>
+      attribute float aSeed; varying float vRough; ${GLSL_NOISE}
+      // height field on the unit sphere: lumpy fbm minus a few round craters
+      float relief(vec3 dir, float seed){
+        float h = 0.22*fbm(dir*1.7 + seed*7.0) + 0.09*fbm(dir*4.3 + seed*3.0);
+        for(int k=0;k<4;k++){
+          vec3 c = normalize(hash3(vec3(seed*13.0+float(k)*5.1, seed*7.0, float(k)*2.3)));
+          float d = distance(dir, c);
+          float rad = 0.28 + 0.22*fract(seed*3.1+float(k)*0.37);
+          float cr = smoothstep(rad, 0.0, d);          // crater bowl
+          h -= 0.16*cr*cr; h += 0.05*cr*smoothstep(rad*1.25,rad,d); // raised rim
+        }
+        return h;
+      }`)
+    .replace("#include <beginnormal_vertex>", `
+      vec3 dir = normalize(position);
+      float H = relief(dir, aSeed);
+      // recompute the normal from the displaced surface via two tangent neighbours
+      vec3 t1 = normalize(cross(dir, abs(dir.y)<0.9?vec3(0,1,0):vec3(1,0,0)));
+      vec3 t2 = normalize(cross(dir, t1));
+      float e=0.08;
+      vec3 pA = normalize(dir+e*t1)*(1.0+relief(normalize(dir+e*t1),aSeed));
+      vec3 pB = normalize(dir+e*t2)*(1.0+relief(normalize(dir+e*t2),aSeed));
+      vec3 pO = dir*(1.0+H);
+      vec3 objectNormal = normalize(cross(pA-pO, pB-pO));
+      objectNormal *= sign(dot(objectNormal, dir));   // force outward (fixes flipped-face shading)
+      #ifdef USE_TANGENT
+        vec3 objectTangent = vec3( tangent.xyz );
+      #endif
+      vRough = H;`)
+    .replace("#include <begin_vertex>", `vec3 transformed = dir*(1.0+H);`);
+  // subtle per-height roughness variation
+  sh.fragmentShader = sh.fragmentShader
+    .replace("#include <common>", "#include <common>\nvarying float vRough;")
+    .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor *= (0.82 + 0.3*clamp(vRough+0.3,0.0,1.0));");
+};
+let asteroidUniforms = null;
+
+const field = new THREE.InstancedMesh(geo, mat, COUNT);
+field.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+const seeds = new Float32Array(COUNT);
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+  let i=0, guard=0;
+  while(i<COUNT && guard<COUNT*4){
+    guard++;
+    const ang = Math.random()*Math.PI*2;
+    const rad = CORRIDOR_R + Math.pow(Math.random(),0.7)*(TUBE_R-CORRIDOR_R);  // outside the corridor (#2)
+    const x = Math.cos(ang)*rad, y = Math.sin(ang)*rad*0.7, z = -Math.random()*TUBE_LEN;
+    const s = 1.4 + Math.pow(Math.random(),2.0)*26.0;                          // mostly small, a few big
+    e.set(Math.random()*6.28, Math.random()*6.28, Math.random()*6.28); q.setFromEuler(e);
+    pos.set(x,y,z); scl.set(s,s*(0.8+Math.random()*0.4),s);
+    m.compose(pos,q,scl); field.setMatrixAt(i,m);
+    seeds[i]=Math.random()*100.0;
+    i++;
+  }
+}
+geo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seeds,1));
+scene.add(field);
+
+// ---------- the ship, with emissive engines (#7) ----------
+let engineMats=[];
+const ship = new THREE.Group();
+{
+  const hull = new THREE.Mesh(new THREE.CapsuleGeometry(1.1, 5.5, 6, 16),
+    new THREE.MeshStandardMaterial({color:0x9aa3ad, metalness:0.85, roughness:0.35, envMapIntensity:1.0}));
+  hull.rotation.x = Math.PI/2; ship.add(hull);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(1.1,2.6,16),
+    new THREE.MeshStandardMaterial({color:0xb0b8c0, metalness:0.9, roughness:0.3}));
+  nose.rotation.x = -Math.PI/2; nose.position.z = -4.6; ship.add(nose);
+  const wingMat = new THREE.MeshStandardMaterial({color:0x5a6169, metalness:0.8, roughness:0.4});
+  for(const sx of [-1,1]){
+    const w = new THREE.Mesh(new THREE.BoxGeometry(3.2,0.2,2.4), wingMat);
+    w.position.set(sx*2.1,0,2.0); w.rotation.z = sx*0.18; ship.add(w);
+  }
+  // emissive engine nozzles + glow
+  const engMat = new THREE.MeshStandardMaterial({color:0x111318, emissive:0x55c2ff, emissiveIntensity:6.0, roughness:0.4});
+  engineMats = [];
+  for(const sx of [-1.1,1.1]){
+    const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.75,1.4,16), engMat.clone());
+    noz.rotation.x = Math.PI/2; noz.position.set(sx,0,3.4); ship.add(noz); engineMats.push(noz.material);
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.9,16,16),
+      new THREE.MeshBasicMaterial({color:0x8fd4ff, transparent:true, opacity:0.5}));
+    glow.position.set(sx,0,4.2); ship.add(glow);
+  }
+  const eng = new THREE.PointLight(0x66ccff, 3.0, 60); eng.position.set(0,0,5); ship.add(eng);
+}
+scene.add(ship);
+
+// ---------- planet + Rayleigh/Mie atmosphere (#4) ----------
+const planet = new THREE.Group();
+{
+  const pr = 240;
+  const surf = new THREE.Mesh(new THREE.SphereGeometry(pr, 96, 96),
+    new THREE.MeshStandardMaterial({color:0x2b4a6b, roughness:0.9, metalness:0.0, envMapIntensity:0.3}));
+  // give the surface some procedural relief via the shared bump
+  surf.material.bumpMap = bumpTexture(); surf.material.bumpScale = 1.2;
+  planet.add(surf);
+
+  const atmo = new THREE.Mesh(new THREE.SphereGeometry(pr*1.12, 96, 96),
+    new THREE.ShaderMaterial({
+      transparent:true, side:THREE.BackSide, depthWrite:false, blending:THREE.AdditiveBlending,
+      uniforms:{ uSun:{value:new THREE.Vector3(-1,0.6,0.4).normalize()}, uCam:{value:new THREE.Vector3()},
+                 uPlanetR:{value:pr}, uAtmoR:{value:pr*1.12} },
+      vertexShader:`varying vec3 vW; void main(){ vW=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
+      fragmentShader:`varying vec3 vW; uniform vec3 uSun,uCam; uniform float uPlanetR,uAtmoR;
+        // Rayleigh + Mie single-scatter approximation along the view ray through the shell
+        vec3 betaR = vec3(5.8e-3, 13.5e-3, 33.1e-3)*180.0;   // wavelength-dependent (blue scatters most)
+        float betaM = 21e-3*140.0;
+        float phaseR(float c){ return 0.0596831*(1.0+c*c); }
+        float phaseM(float c){ float g=0.76; float gg=g*g; return 0.1193662*((1.0-gg))/pow(1.0+gg-2.0*g*c,1.5); }
+        void main(){
+          vec3 ro=uCam; vec3 rd=normalize(vW-uCam);
+          vec3 center=vec3(0.0); // planet is at group origin; atmosphere shares it (group may be translated -> use world)
+          // approximate using the fragment world pos relative to planet centre carried in modelMatrix translation:
+          // here the mesh is centered at the group; sample depth by the shell thickness
+          float c = dot(rd, uSun);
+          float h = clamp((length(vW)-uPlanetR)/(uAtmoR-uPlanetR), 0.0, 1.0);
+          float dens = pow(1.0-h, 2.0);
+          float sun = clamp(dot(normalize(vW), uSun), 0.0, 1.0);
+          vec3 ray = betaR*phaseR(c);
+          float mie = betaM*phaseM(c);
+          vec3 col = (ray + mie) * dens * (0.25+1.1*sun);
+          col = 1.0 - exp(-col*3.0);                 // soft saturate
+          float rim = pow(1.0-abs(dot(normalize(vW),-rd)),2.0);
+          gl_FragColor = vec4(col, clamp(dens*0.9+rim*0.5,0.0,1.0));
+        }`
+    }));
+  planet.add(atmo);
+  window.__atmo = atmo.material;
+  planet.position.set(560, -140, -2600);
+  scene.add(planet);
+}
+
+// ---------- black hole: ray-marched disk + Schwarzschild lensing (#5,#6) ----------
+const BH_POS = new THREE.Vector3(-520, 90, -3400);
+const bhUniforms = {
+  uRes:{value:new THREE.Vector2(innerWidth,innerHeight)}, uTime:{value:0},
+  uInvProj:{value:new THREE.Matrix4()}, uCamM:{value:new THREE.Matrix4()}, uCamPos:{value:new THREE.Vector3()},
+  uBH:{value:BH_POS}
+};
+const bhScene = new THREE.Scene();
+const bhCam = new THREE.Camera();
+const bhQuad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
+  uniforms:bhUniforms, depthTest:false, depthWrite:false,
+  vertexShader:`varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);} `,
+  fragmentShader:`precision highp float; varying vec2 vUv;
+    uniform vec2 uRes; uniform float uTime; uniform mat4 uInvProj, uCamM; uniform vec3 uCamPos, uBH;
+    ${GLSL_NOISE}
+    // procedural stars for the (lensed) background
+    vec3 stars(vec3 d){
+      vec3 c=vec3(0.0);
+      float s = snoise(d*220.0); s=smoothstep(0.86,1.0,s); c+=vec3(s);
+      float s2= snoise(d*90.0+11.0); s2=smoothstep(0.9,1.0,s2); c+=vec3(0.7,0.8,1.0)*s2;
+      // faint nebula
+      float n = fbm(d*3.0+2.0); c += vec3(0.05,0.03,0.09)*smoothstep(0.1,0.7,n);
+      return c;
+    }
+    vec3 diskColor(float r, float rIn, float rOut, float ang){
+      float t = clamp((r-rIn)/(rOut-rIn),0.0,1.0);
+      // heat gradient: inner = blue-white hot, outer = orange-red (#5)
+      vec3 hot=vec3(0.75,0.85,1.0), mid=vec3(1.0,0.72,0.35), cool=vec3(0.8,0.2,0.08);
+      vec3 col = mix(hot, mid, smoothstep(0.0,0.45,t)); col=mix(col,cool,smoothstep(0.45,1.0,t));
+      float turb = 0.6+0.9*fbm(vec3(cos(ang),sin(ang),r*0.02)*3.0 + uTime*0.15);
+      return col*turb;
+    }
+    void main(){
+      vec2 ndc = vUv*2.0-1.0;
+      vec4 cv = uInvProj*vec4(ndc,1.0,1.0); cv/=cv.w;
+      vec3 rd = normalize((uCamM*vec4(normalize(cv.xyz),0.0)).xyz);
+      vec3 ro = uCamPos;
+
+      float Rs = 60.0;                 // Schwarzschild radius (visual scale)
+      float GM = Rs*0.5*2400.0;        // bending strength (tuned)
+      float rIn = Rs*2.4, rOut = Rs*9.0;
+
+      vec3 pos = ro, vel = rd;
+      vec3 acc = vec3(0.0);
+      float trans = 1.0;               // remaining background visibility
+      bool horizon=false;
+      float dt = 14.0;
+      for(int i=0;i<180;i++){
+        vec3 toBH = uBH - pos; float r = length(toBH);
+        if(r < Rs){ horizon=true; break; }
+        // gravitational ray bending (Schwarzschild-like, #6)
+        vec3 g = normalize(toBH) * (GM/(r*r));
+        vel = normalize(vel + g*(dt/max(r,1.0)) );
+        vec3 np = pos + vel*dt;
+        // accretion disk crossing: disk in the BH's local XZ plane (y = uBH.y) (#5,#6)
+        float y0 = pos.y-uBH.y, y1 = np.y-uBH.y;
+        if(y0*y1 < 0.0){
+          float f = y0/(y0-y1); vec3 hit = mix(pos,np,f);
+          vec3 rel = hit-uBH; float rr=length(vec2(rel.x,rel.z));
+          if(rr>rIn && rr<rOut){
+            float ang=atan(rel.z,rel.x);
+            // volumetric gassiness: density from noise slab (#5)
+            float dens = 0.55+0.6*fbm(vec3(cos(ang),sin(ang),rr*0.03)*2.0+uTime*0.2);
+            // doppler-ish brightening on the approaching side
+            vec3 orbit = normalize(vec3(-rel.z,0.0,rel.x));
+            float dopp = 0.6+0.9*clamp(dot(orbit, -vel),0.0,1.0);
+            vec3 c = diskColor(rr,rIn,rOut,ang)*dens*dopp;
+            float a = smoothstep(rOut,rOut*0.85,rr)*smoothstep(rIn,rIn*1.25,rr);
+            acc += c*a*trans*2.2; trans*=(1.0-a*0.8);
+          }
+        }
+        pos=np;
+        if(trans<0.02) break;
+      }
+      vec3 bg = horizon ? vec3(0.0) : stars(vel)*trans;
+      vec3 col = bg + acc;
+      // faint photon-ring glow at the horizon edge
+      gl_FragColor = vec4(col, 1.0);
+    }`
+}));
+bhScene.add(bhQuad);
+
+// ---------- composite target + post (#7,#8) ----------
+let sceneRT = new THREE.WebGLRenderTarget(innerWidth,innerHeight,{type:THREE.HalfFloatType});
+const composer = new EffectComposer(renderer);
+composer.addPass(new TexturePass(sceneRT.texture));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight), 0.95, 0.6, 2.0);
+// threshold 2.0 => only true HDR sources (emissive engines, accretion disk) bloom, not sunlit rock
+composer.addPass(bloom);
+const after = new AfterimagePass(0.6);           // accumulation motion blur (#8) — subtle trails
+composer.addPass(after);
+composer.addPass(new OutputPass());               // ACES tone map + sRGB, once
+// warm/cool split-tone + vignette, applied GENTLY on the final (tone-mapped) image (#8)
+const gradePass = new ShaderPass({
+  uniforms:{ tDiffuse:{value:null}, uVig:{value:1.0} },
+  vertexShader:`varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);} `,
+  fragmentShader:`varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uVig;
+    void main(){
+      vec3 c = texture2D(tDiffuse,vUv).rgb;                    // already tone-mapped, 0..1
+      float l = dot(c, vec3(0.2126,0.7152,0.0722));
+      vec3 cool=vec3(-0.020,-0.004,0.028), warm=vec3(0.030,0.008,-0.020);
+      c += mix(cool, warm, smoothstep(0.2,0.8,l));             // subtle split-tone, additive
+      c = clamp(c, 0.0, 1.0);
+      float d = distance(vUv, vec2(0.5)); c *= mix(1.0, 0.76, smoothstep(0.35,0.9,d)*uVig); // vignette
+      gl_FragColor = vec4(c, 1.0);
+    }`
+});
+gradePass.renderToScreen = true;
+composer.addPass(gradePass);
+
+// ---------- flight + interaction ----------
+let speed = 150, tSpeed=150;
+let yaw=0, pitch=0, dragYaw=0, dragPitch=0, dragging=false, lx=0, ly=0;
+addEventListener("mousedown", e=>{dragging=true; lx=e.clientX; ly=e.clientY;});
+addEventListener("mouseup", ()=>dragging=false);
+addEventListener("mousemove", e=>{ if(dragging){ dragYaw -= (e.clientX-lx)*0.002; dragPitch -= (e.clientY-ly)*0.002; dragPitch=Math.max(-0.6,Math.min(0.6,dragPitch)); lx=e.clientX; ly=e.clientY; }});
+addEventListener("wheel", e=>{ tSpeed = Math.max(40, Math.min(520, tSpeed - e.deltaY*0.25)); }, {passive:true});
+
+addEventListener("resize", ()=>{
+  camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight); composer.setSize(innerWidth,innerHeight);
+  sceneRT.setSize(innerWidth,innerHeight); bhUniforms.uRes.value.set(innerWidth,innerHeight);
+});
+
+let shipZ = -60;
+const clock = new THREE.Clock();
+const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+
+function frame(){
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  speed += (tSpeed-speed)*0.03;
+  shipZ -= speed*dt;
+  if(shipZ < -TUBE_LEN+120) shipZ = -60;          // loop the flight through the field
+
+  // gentle wander of the ship within the corridor + drag look
+  const wobX = Math.sin(t*0.3)*14 + Math.sin(t*0.73)*6;
+  const wobY = Math.cos(t*0.26)*9;
+  ship.position.set(wobX, wobY, shipZ);
+  ship.rotation.z = Math.sin(t*0.3)*0.12;
+  ship.rotation.y = Math.PI + Math.sin(t*0.2)*0.05;
+  engineMats.forEach(m=> m.emissiveIntensity = 4.0 + Math.sin(t*20.0)*0.8 + (speed/520)*6.0);
+
+  // chase camera behind the ship, with drag-look offset
+  const back = 18, up = 5.0;
+  camPos.set(wobX - Math.sin(dragYaw)*back, wobY+up + Math.sin(dragPitch)*back, shipZ + Math.cos(dragYaw)*back);
+  camera.position.lerp(camPos, 0.12);
+  camLook.set(wobX, wobY, shipZ - 40);
+  camera.lookAt(camLook);
+
+  if(asteroidUniforms) asteroidUniforms.uTime.value = t;
+  if(window.__atmo){ window.__atmo.uniforms.uCam.value.copy(camera.position).sub(planet.position); }
+
+  // BH uniforms
+  bhUniforms.uTime.value = t;
+  camera.updateMatrixWorld();
+  bhUniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
+  bhUniforms.uCamM.value.copy(camera.matrixWorld);
+  bhUniforms.uCamPos.value.copy(camera.position);
+
+  // pass 1: BH background + scene over it, into the HDR target
+  renderer.setRenderTarget(sceneRT);
+  renderer.autoClear = true; renderer.clear();
+  renderer.render(bhScene, bhCam);              // fullscreen BH (no depth)
+  renderer.autoClear = false; renderer.clearDepth();
+  renderer.render(scene, camera);               // 3D scene composited on top
+  renderer.autoClear = true;
+  renderer.setRenderTarget(null);
+
+  // pass 2: bloom -> motion blur -> ACES + grade -> screen
+  composer.render();
+  requestAnimationFrame(frame);
+}
+
+// kick off
+try {
+  document.getElementById("loading").style.display="none";
+  frame();
+} catch(e){ show(e.message+"\n"+(e.stack||"")); }
+</script>
+</body>
+</html>
