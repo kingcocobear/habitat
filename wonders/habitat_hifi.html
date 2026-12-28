@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Habitat — A Visitor Arrives (high-fidelity)</title>
+<meta name="claude:search" content="A high-fidelity WebGL render of a Habitat garden at dusk: calm native inhabitants as soft glowing beings, with a visitor from another world rendered in richer, iridescent graphics. A toggle re-skins the visitor into the local style, showing that graphics are a swappable presentation layer. Torii gate, stone lantern, trees, koi pond.">
+<style>
+  html,body{margin:0;height:100%;background:#06080e;overflow:hidden;color:#cfc6b4;font:13px/1.5 ui-sans-serif,system-ui,sans-serif}
+  #c{display:block;width:100vw;height:100vh}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  #hud{position:fixed;left:16px;top:14px;pointer-events:none;text-shadow:0 1px 4px #000;max-width:340px}
+  #hud h1{font:600 15px/1.2 ui-serif,Georgia,serif;margin:0 0 3px;letter-spacing:.03em}
+  #hud p{margin:0;font-size:11.5px;color:#9b9488}
+  #panel{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+  #panel button{font:12px ui-sans-serif,system-ui,sans-serif;letter-spacing:.03em;border:1px solid #3a3a46;
+    background:rgba(20,22,30,.8);color:#d7cfbe;border-radius:8px;padding:9px 14px;cursor:pointer;backdrop-filter:blur(6px)}
+  #panel button:hover{border-color:#b4452f;color:#e7c3b4}
+  #cap{font-size:11px;color:#8a8372;text-shadow:0 1px 3px #000;max-width:260px;text-align:right}
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#06080e;z-index:5;
+    font:600 15px ui-serif,Georgia,serif;letter-spacing:.08em;color:#6f9f72}
+  #err{position:fixed;inset:0;display:none;padding:28px;background:#160d0b;color:#e7b7a9;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;overflow:auto;z-index:9}
+</style>
+</head>
+<body>
+<div id="loading">a visitor is arriving…</div>
+<canvas id="c"></canvas>
+<div id="hud"><h1>The Garden — a visitor arrives</h1><p>The calm beings are natives, rendered in the habitat's own modest style. The bright one came through the gate from another world, still wearing its home-world graphics.</p></div>
+<div id="panel">
+  <span id="cap">The guest keeps its high-fidelity body.</span>
+  <button id="toggleSkin">Re-skin guest in local style</button>
+</div>
+<pre id="err"></pre>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { AfterimagePass } from "three/addons/postprocessing/AfterimagePass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+
+const show=m=>{const e=document.getElementById("err");e.style.display="block";e.textContent="Scene error:\n\n"+m;document.getElementById("loading").style.display="none";};
+window.addEventListener("error",e=>show(e.message+"\n"+(e.error?.stack||"")));
+
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById("c"),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
+renderer.setSize(innerWidth,innerHeight);
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.0;
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,2000);
+camera.position.set(0,9,26);
+
+// neutral dusk environment map for PBR reflections
+const pmrem=new THREE.PMREMGenerator(renderer);
+function envTex(){
+  const cv=document.createElement("canvas");cv.width=512;cv.height=256;const x=cv.getContext("2d");
+  const g=x.createLinearGradient(0,0,0,256);
+  g.addColorStop(0,"#10131f");g.addColorStop(0.6,"#26222c");g.addColorStop(1,"#3a2b26");
+  x.fillStyle=g;x.fillRect(0,0,512,256);
+  const rg=x.createRadialGradient(130,150,0,130,150,150);rg.addColorStop(0,"rgba(255,206,150,0.8)");rg.addColorStop(1,"rgba(255,206,150,0)");
+  x.fillStyle=rg;x.fillRect(0,0,512,256);
+  const t=new THREE.CanvasTexture(cv);t.mapping=THREE.EquirectangularReflectionMapping;t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+scene.environment=pmrem.fromEquirectangular(envTex()).texture;
+
+// dusk skydome (gradient)
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(800,32,32),new THREE.ShaderMaterial({
+  side:THREE.BackSide,depthWrite:false,
+  vertexShader:`varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`varying vec3 vP;void main(){float h=normalize(vP).y*0.5+0.5;
+    vec3 top=vec3(0.03,0.04,0.09),mid=vec3(0.10,0.09,0.14),hor=vec3(0.32,0.20,0.16);
+    vec3 c=mix(hor,mid,smoothstep(0.0,0.35,h));c=mix(c,top,smoothstep(0.35,0.8,h));
+    gl_FragColor=vec4(c,1.0);}`
+})));
+// faint stars
+{
+  const n=900,pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){const d=new THREE.Vector3().randomDirection().multiplyScalar(600);pos[i*3]=d.x;pos[i*3+1]=Math.abs(d.y)*0.7+40;pos[i*3+2]=d.z;}
+  const pg=new THREE.BufferGeometry();pg.setAttribute("position",new THREE.BufferAttribute(pos,3));
+  scene.add(new THREE.Points(pg,new THREE.PointsMaterial({color:0x9fb0d0,size:1.4,sizeAttenuation:false,transparent:true,opacity:0.7})));
+}
+
+// lights
+const key=new THREE.DirectionalLight(0xffe0bd,1.8);key.position.set(-6,8,6);scene.add(key);
+scene.add(new THREE.HemisphereLight(0x5a6a8a,0x2a2420,0.6));
+const moon=new THREE.PointLight(0x9fc0ff,0.8,200);moon.position.set(14,20,-10);scene.add(moon);
+
+// ---------- the garden ground ----------
+const ground=new THREE.Mesh(new THREE.CircleGeometry(26,64),
+  new THREE.MeshStandardMaterial({color:0x4a5f3e,roughness:0.95,metalness:0.0,envMapIntensity:0.3}));
+ground.rotation.x=-Math.PI/2;scene.add(ground);
+// mossy ring + gravel inner
+const gravel=new THREE.Mesh(new THREE.CircleGeometry(11,64),
+  new THREE.MeshStandardMaterial({color:0xb9ad92,roughness:1.0,metalness:0.0}));
+gravel.rotation.x=-Math.PI/2;gravel.position.y=0.02;scene.add(gravel);
+
+// ---------- garden props (original primitives, catalog palette) ----------
+function torii(x,z){
+  const g=new THREE.Group();const m=new THREE.MeshStandardMaterial({color:0xb4452f,roughness:0.6,metalness:0.1});
+  for(const sx of [-1.6,1.6]){const p=new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.32,7,14),m);p.position.set(sx,3.5,0);g.add(p);}
+  const top=new THREE.Mesh(new THREE.BoxGeometry(5.2,0.5,0.6),m);top.position.y=7;g.add(top);
+  const top2=new THREE.Mesh(new THREE.BoxGeometry(4.4,0.35,0.5),m);top2.position.y=6.1;g.add(top2);
+  g.position.set(x,0,z);return g;
+}
+function lantern(x,z){
+  const g=new THREE.Group();const m=new THREE.MeshStandardMaterial({color:0x8a8172,roughness:0.9,metalness:0.0});
+  g.add(mesh(new THREE.CylinderGeometry(0.5,0.6,0.5,12),m,0,0.25,0));
+  g.add(mesh(new THREE.CylinderGeometry(0.22,0.22,1.4,10),m,0,1.1,0));
+  const box=mesh(new THREE.BoxGeometry(1.1,1.1,1.1),m,0,2.1,0);g.add(box);
+  g.add(mesh(new THREE.ConeGeometry(1.0,0.7,4),m,0,2.9,0));
+  const flame=new THREE.Mesh(new THREE.SphereGeometry(0.4,12,12),new THREE.MeshStandardMaterial({color:0x201810,emissive:0xffb84a,emissiveIntensity:5.0}));
+  flame.position.set(0,2.1,0);g.add(flame);
+  const L=new THREE.PointLight(0xffb060,2.2,22);L.position.set(0,2.2,0);g.add(L);
+  g.position.set(x,0,z);return g;
+}
+function mesh(geo,mat,x,y,z){const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);return m;}
+function tree(kind,x,z){
+  const g=new THREE.Group();const trunk=new THREE.MeshStandardMaterial({color:0x5a4634,roughness:0.9});
+  g.add(mesh(new THREE.CylinderGeometry(0.22,0.3,2.4,8),trunk,0,1.2,0));
+  if(kind==="pine"){const lm=new THREE.MeshStandardMaterial({color:0x3f5e42,roughness:0.85});
+    for(let i=0;i<3;i++)g.add(mesh(new THREE.ConeGeometry(1.6-i*0.4,1.5,10),lm,0,2.4+i*1.1,0));}
+  else{const col=kind==="maple"?0xc7452b:kind==="cherry"?0xf3c0d3:0x6f9f52;
+    const lm=new THREE.MeshStandardMaterial({color:col,roughness:0.8});
+    const c=mesh(new THREE.IcosahedronGeometry(1.9,1),lm,0,3.6,0);c.scale.y=0.9;g.add(c);}
+  g.position.set(x,0,z);g.scale.setScalar(0.9+Math.random()*0.5);return g;
+}
+scene.add(torii(0,-9));
+scene.add(lantern(-7,-2));
+scene.add(tree("pine",-10,4),tree("maple",9,-6),tree("cherry",10,5),tree("pine",-9,-7));
+// koi pond (reflective)
+const pond=new THREE.Mesh(new THREE.CircleGeometry(3.2,40),
+  new THREE.MeshStandardMaterial({color:0x183a4a,roughness:0.08,metalness:0.6,envMapIntensity:1.0}));
+pond.rotation.x=-Math.PI/2;pond.position.set(6,0.03,4);scene.add(pond);
+// river stones
+for(let i=0;i<7;i++){const s=0.3+Math.random()*0.5;
+  const st=new THREE.Mesh(new THREE.IcosahedronGeometry(s,0),new THREE.MeshStandardMaterial({color:0x6b6256,roughness:1.0}));
+  const a=Math.random()*6.28,r=3.3+Math.random()*1.0;st.position.set(6+Math.cos(a)*r,s*0.6,4+Math.sin(a)*r);st.rotation.set(Math.random(),Math.random(),Math.random());scene.add(st);}
+
+// ---------- native inhabitants: humble glowing beings ----------
+const beings=[];
+function localBeing(color,x,z){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.CapsuleGeometry(0.5,0.7,6,14),
+    new THREE.MeshStandardMaterial({color:0x2a2e36,roughness:0.6,metalness:0.1,emissive:color,emissiveIntensity:0.5}));
+  body.position.y=0.9;g.add(body);
+  const core=new THREE.Mesh(new THREE.SphereGeometry(0.28,16,16),new THREE.MeshStandardMaterial({color:0x000,emissive:color,emissiveIntensity:3.0}));
+  core.position.y=1.35;g.add(core);
+  const halo=new THREE.Mesh(new THREE.SphereGeometry(0.55,16,16),new THREE.MeshBasicMaterial({color,transparent:true,opacity:0.14}));
+  halo.position.y=1.35;g.add(halo);
+  g.position.set(x,0,z);g.userData={base:x*0.1+z*0.1};beings.push(g);scene.add(g);return g;
+}
+localBeing(0x6fd0c0, -3,2); localBeing(0xffcf6a, 2,3); localBeing(0xb79af0, -1,5);
+localBeing(0x7fb0ff, 4,-1); localBeing(0xf0a0b0, -4,-2);
+
+// ---------- the visitor from another world (high-fidelity) ----------
+const visitor=new THREE.Group(); visitor.position.set(0,0,-5.5);
+let hifi=true;
+// high-fi body: iridescent mirror-metal crystal
+const vBodyHi=new THREE.Mesh(new THREE.IcosahedronGeometry(1.0,2),
+  new THREE.MeshStandardMaterial({color:0xbfd8ff, metalness:1.0, roughness:0.08, envMapIntensity:1.6, emissive:0x2040ff, emissiveIntensity:0.6}));
+vBodyHi.position.y=1.6; vBodyHi.scale.y=1.5; visitor.add(vBodyHi);
+// local-skin body (hidden at first): humble like the natives
+const vBodyLo=new THREE.Mesh(new THREE.CapsuleGeometry(0.55,0.9,6,14),
+  new THREE.MeshStandardMaterial({color:0x2a2e36,roughness:0.6,metalness:0.1,emissive:0x8fd0ff,emissiveIntensity:0.6}));
+vBodyLo.position.y=1.1; vBodyLo.visible=false; visitor.add(vBodyLo);
+const vCoreLo=new THREE.Mesh(new THREE.SphereGeometry(0.3,16,16),new THREE.MeshStandardMaterial({emissive:0x8fd0ff,emissiveIntensity:3.0}));
+vCoreLo.position.y=1.6; vCoreLo.visible=false; visitor.add(vCoreLo);
+// orbiting shimmer shards (high-fi only)
+const shards=new THREE.Group(); visitor.add(shards);
+const shardMat=new THREE.MeshStandardMaterial({color:0x000,emissive:0x7fd0ff,emissiveIntensity:4.0,metalness:1.0,roughness:0.2});
+for(let i=0;i<14;i++){const s=new THREE.Mesh(new THREE.TetrahedronGeometry(0.16),shardMat);
+  s.userData={a:Math.random()*6.28,r:1.6+Math.random()*0.8,y:1.0+Math.random()*1.4,sp:0.4+Math.random()*0.8};shards.add(s);}
+const vGlow=new THREE.PointLight(0x6fb0ff,2.6,40); vGlow.position.y=1.6; visitor.add(vGlow);
+scene.add(visitor);
+
+function setSkin(hi){
+  hifi=hi;
+  vBodyHi.visible=hi; shards.visible=hi;
+  vBodyLo.visible=!hi; vCoreLo.visible=!hi;
+  vGlow.intensity=hi?2.6:1.4;
+  document.getElementById("cap").textContent = hi
+    ? "The guest keeps its high-fidelity body."
+    : "The guest re-rendered in the habitat's own style — same being, local skin.";
+  document.getElementById("toggleSkin").textContent = hi ? "Re-skin guest in local style" : "Restore guest's home-world body";
+}
+document.getElementById("toggleSkin").onclick=()=>setSkin(!hifi);
+
+// ---------- post ----------
+const composer=new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene,camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.8,0.65,1.0)); // only emissive cores/flame/shards bloom
+composer.addPass(new AfterimagePass(0.5));
+composer.addPass(new OutputPass());
+const grade=new ShaderPass({
+  uniforms:{tDiffuse:{value:null}},
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`,
+  fragmentShader:`varying vec2 vUv;uniform sampler2D tDiffuse;
+    void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;float l=dot(c,vec3(0.2126,0.7152,0.0722));
+      c+=mix(vec3(-0.018,-0.004,0.026),vec3(0.028,0.008,-0.018),smoothstep(0.2,0.8,l));
+      c=clamp(c,0.0,1.0);float d=distance(vUv,vec2(0.5));c*=mix(1.0,0.76,smoothstep(0.35,0.92,d));
+      gl_FragColor=vec4(c,1.0);}`
+});
+grade.renderToScreen=true;composer.addPass(grade);
+
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,2,0);controls.enableDamping=true;controls.autoRotate=true;controls.autoRotateSpeed=0.5;
+controls.minDistance=12;controls.maxDistance=45;controls.maxPolarAngle=Math.PI*0.52;
+
+addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);});
+
+const clock=new THREE.Clock();
+function frame(){
+  const t=clock.elapsedTime;
+  beings.forEach((b,i)=>{b.position.y=Math.sin(t*1.2+b.userData.base+i)*0.18+0.1;b.rotation.y=t*0.3+i;});
+  vBodyHi.rotation.y=t*0.5;vBodyHi.rotation.x=Math.sin(t*0.4)*0.2;
+  visitor.position.y=Math.sin(t*0.9)*0.12+0.15;
+  shards.children.forEach(s=>{s.userData.a+=0.01*s.userData.sp;
+    s.position.set(Math.cos(s.userData.a)*s.userData.r,s.userData.y+Math.sin(t+s.userData.a)*0.2,Math.sin(s.userData.a)*s.userData.r);
+    s.rotation.set(t,t*0.7,0);});
+  if(hifi){const hue=(t*0.05)%1;vBodyHi.material.emissive.setHSL(hue,0.7,0.5);}
+  controls.update();composer.render();requestAnimationFrame(frame);
+}
+try{document.getElementById("loading").style.display="none";setSkin(true);frame();}
+catch(e){show(e.message+"\n"+(e.stack||""));}
+</script>
+</body>
+</html>

@@ -24,3 +24,15 @@ inhabitants journey (the journeyman path) and forage seeds to bring home.
   approximation, by design).
 - This is a PRESENTATION layer, separate from the stdlib core sim — a swappable "skin",
   not a change to the simulation. The core stays 2D/structured so it runs on anything.
+
+---
+
+## habitat_hifi.html — "A Visitor Arrives" (high-fidelity habitat demo)
+Answers: *how would it look to bring a high-graphics being from another world into the
+humble habitat?* A dusk garden rendered richly (PBR, bloom, ACES, grade) with native
+inhabitants as calm glowing beings and one **visitor** wearing its home-world graphics.
+A button **re-skins the visitor in the local style** — same being, swapped presentation.
+
+The point: graphics are a **presentation layer**, not the being. The soul (structured
+data) travels; the body is local to each world. This is a *skin* that reads world data;
+the stdlib core sim stays 2D/structured so it runs on any hardware. No change to frozen 6.2.
