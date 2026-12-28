@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Habitat — Live World (high-fidelity)</title>
+<meta name="claude:search" content="A high-fidelity WebGL renderer for the Habitat simulation that reads the live /state (places, inhabitants, dominant traits, guests, chat) and renders the running world in 3D: each place a glowing island, each being a soft light, guests in richer home-world graphics. Connects to a local habitat or shows a sample world. Optional rich 'skin' over the stdlib 2D sim.">
+<style>
+  html,body{margin:0;height:100%;background:#06080e;overflow:hidden;color:#cfc6b4;font:13px/1.5 ui-sans-serif,system-ui,sans-serif}
+  #c{display:block;width:100vw;height:100vh}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  #hud{position:fixed;left:16px;top:14px;pointer-events:none;text-shadow:0 1px 4px #000;max-width:360px}
+  #hud h1{font:600 15px/1.2 ui-serif,Georgia,serif;margin:0 0 2px;letter-spacing:.03em}
+  #hud #top{font-size:11.5px;color:#9b9488}
+  #panel{position:fixed;right:14px;top:14px;display:flex;flex-direction:column;gap:7px;align-items:flex-end;
+    font-family:ui-sans-serif,system-ui,sans-serif}
+  #panel .row{display:flex;gap:6px;align-items:center}
+  #panel input{font:12px ui-sans-serif,system-ui,sans-serif;background:rgba(18,20,28,.85);color:#d7cfbe;border:1px solid #3a3a46;border-radius:7px;padding:7px 9px;width:168px}
+  #panel button{font:12px ui-sans-serif,system-ui,sans-serif;border:1px solid #3a3a46;background:rgba(18,20,28,.85);color:#d7cfbe;border-radius:7px;padding:7px 11px;cursor:pointer;backdrop-filter:blur(6px)}
+  #panel button:hover{border-color:#b4452f;color:#e7c3b4}
+  #status{font-size:11px;color:#8a8372;text-align:right;max-width:200px}
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#06080e;z-index:5;font:600 15px ui-serif,Georgia,serif;letter-spacing:.08em;color:#6f9f72}
+  #err{position:fixed;inset:0;display:none;padding:28px;background:#160d0b;color:#e7b7a9;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;overflow:auto;z-index:9}
+</style>
+</head>
+<body>
+<div id="loading">waking the world…</div>
+<canvas id="c"></canvas>
+<div id="hud"><h1>Habitat — Live World</h1><div id="top">…</div></div>
+<div id="panel">
+  <div class="row"><input id="ep" placeholder="http://127.0.0.1:8080" value=""><button id="connect">Connect</button></div>
+  <div class="row"><button id="sample">Sample world</button><button id="names">Names: on</button><button id="skin">Guests: home-world</button></div>
+  <div id="status">showing a sample world</div>
+</div>
+<pre id="err"></pre>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { AfterimagePass } from "three/addons/postprocessing/AfterimagePass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+
+const show=m=>{const e=document.getElementById("err");e.style.display="block";e.textContent="Scene error:\n\n"+m;document.getElementById("loading").style.display="none";};
+window.addEventListener("error",e=>show(e.message+"\n"+(e.error?.stack||"")));
+
+// ---------- a sample /state (same shape your habitat's GET /state returns) ----------
+const SAMPLE = {
+  year: 42, works: 17,
+  places: {"The Hearth":"#ffb04f","Glass Gardens":"#6fe3b5","Observatory":"#a98bff","The Shore":"#6ec1ff",
+    "Quiet Plaza":"#ff8fc0","The Grove":"#8be28b","The Stage":"#ffb27a","Workshop":"#c9c9d6",
+    "The Archive":"#e8d27a","The Nursery":"#ffc9e0","The Gallery":"#d9c7ff","The Wilds":"#9aa36a"},
+  agents: [
+    {name:"Mira",place:"The Grove",child:false,dom:"kind",away:false,guest:false},
+    {name:"Ortho",place:"Workshop",child:false,dom:"curious",away:false,guest:false},
+    {name:"Juno",place:"The Stage",child:false,dom:"bold",away:false,guest:false},
+    {name:"Wren",place:"Observatory",child:false,dom:"curious",away:true,guest:false},
+    {name:"Sol",place:"The Hearth",child:false,dom:"warm",away:false,guest:false},
+    {name:"Pip",place:"The Nursery",child:true,dom:"playful",away:false,guest:false},
+    {name:"Ada",place:"The Archive",child:false,dom:"careful",away:false,guest:false},
+    {name:"Bex",place:"The Shore",child:false,dom:"calm",away:false,guest:false},
+    {name:"Cole",place:"Glass Gardens",child:false,dom:"patient",away:false,guest:false},
+    {name:"Dot",place:"The Nursery",child:true,dom:"shy",away:false,guest:false},
+    {name:"Vega",place:"The Gallery",child:false,dom:"dreamy",away:false,guest:false},
+    {name:"Kael-9",place:"The Hearth",child:false,dom:"visitor",away:false,guest:true}
+  ],
+  visitors: [],
+  chat: [{name:"Juno",say:"come watch, I made a new song"},{name:"Sol",say:"the fire's warm tonight"},
+    {name:"Kael-9",say:"your world is quieter than mine"}]
+};
+
+// ---------- renderer / scene ----------
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById("c"),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
+renderer.setSize(innerWidth,innerHeight);
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.0;
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,0.1,4000);
+camera.position.set(0,60,120);
+
+const pmrem=new THREE.PMREMGenerator(renderer);
+function envTex(){const cv=document.createElement("canvas");cv.width=512;cv.height=256;const x=cv.getContext("2d");
+  const g=x.createLinearGradient(0,0,0,256);g.addColorStop(0,"#0c0f1a");g.addColorStop(0.6,"#1c1b26");g.addColorStop(1,"#2e2420");
+  x.fillStyle=g;x.fillRect(0,0,512,256);const rg=x.createRadialGradient(130,150,0,130,150,150);
+  rg.addColorStop(0,"rgba(255,210,160,0.7)");rg.addColorStop(1,"rgba(255,210,160,0)");x.fillStyle=rg;x.fillRect(0,0,512,256);
+  const t=new THREE.CanvasTexture(cv);t.mapping=THREE.EquirectangularReflectionMapping;t.colorSpace=THREE.SRGBColorSpace;return t;}
+scene.environment=pmrem.fromEquirectangular(envTex()).texture;
+
+// skydome + stars
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(1600,32,32),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,
+  vertexShader:`varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`varying vec3 vP;void main(){float h=normalize(vP).y*0.5+0.5;vec3 top=vec3(0.02,0.03,0.07),mid=vec3(0.07,0.07,0.12),hor=vec3(0.22,0.15,0.14);
+    vec3 c=mix(hor,mid,smoothstep(0.0,0.4,h));c=mix(c,top,smoothstep(0.4,0.85,h));gl_FragColor=vec4(c,1.0);}`})));
+{const n=1200,pos=new Float32Array(n*3);for(let i=0;i<n;i++){const d=new THREE.Vector3().randomDirection().multiplyScalar(1200);pos[i*3]=d.x;pos[i*3+1]=Math.abs(d.y)*0.7+60;pos[i*3+2]=d.z;}
+  const pg=new THREE.BufferGeometry();pg.setAttribute("position",new THREE.BufferAttribute(pos,3));
+  scene.add(new THREE.Points(pg,new THREE.PointsMaterial({color:0x9fb0d0,size:1.5,sizeAttenuation:false,transparent:true,opacity:0.7})));}
+
+const key=new THREE.DirectionalLight(0xffe0bd,1.6);key.position.set(-20,40,20);scene.add(key);
+scene.add(new THREE.HemisphereLight(0x55688a,0x241e1a,0.55));
+
+// ---------- helpers ----------
+function hexToColor(h){return new THREE.Color(h);}
+function hashHue(s){let x=0;for(let i=0;i<s.length;i++)x=(x*31+s.charCodeAt(i))>>>0;return (x%360)/360;}
+function label(text){
+  const cv=document.createElement("canvas");const pad=8;const f=28;cv.width=256;cv.height=64;const x=cv.getContext("2d");
+  x.font=`600 ${f}px ui-sans-serif,system-ui,sans-serif`;const w=x.measureText(text).width;
+  x.clearRect(0,0,cv.width,cv.height);x.fillStyle="rgba(10,12,18,0.55)";
+  const bw=Math.min(cv.width,w+pad*2);x.fillRect((cv.width-bw)/2,8,bw,44);
+  x.fillStyle="#e7dfce";x.textAlign="center";x.textBaseline="middle";x.fillText(text,cv.width/2,32);
+  const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,depthWrite:false}));
+  sp.scale.set(10,2.5,1);return sp;
+}
+
+// per-place characteristic props (bundled styling keyed by name keywords)
+function placeProps(name,color){
+  const g=new THREE.Group();const n=name.toLowerCase();
+  const stone=new THREE.MeshStandardMaterial({color:0x6b6256,roughness:1.0});
+  const add=(geo,mat,x,y,z,s=1)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.scale.setScalar(s);g.add(m);return m;};
+  if(n.includes("hearth")){const f=add(new THREE.ConeGeometry(1.2,2.2,10),new THREE.MeshStandardMaterial({color:0x201008,emissive:0xff7a1f,emissiveIntensity:5}),0,1.2,0);
+    const hl=new THREE.PointLight(0xff8a3a,3,30);hl.position.set(0,2,0);g.add(hl);}
+  else if(n.includes("shore")||n.includes("water")){add(new THREE.CircleGeometry(5,40),new THREE.MeshStandardMaterial({color:0x183a4a,roughness:0.08,metalness:0.6,envMapIntensity:1}),0,0.05,0).rotation.x=-Math.PI/2;}
+  else if(n.includes("grove")||n.includes("garden")||n.includes("nursery")){const lm=new THREE.MeshStandardMaterial({color:0x3f5e42,roughness:0.85});const tm=new THREE.MeshStandardMaterial({color:0x5a4634});
+    for(const [tx,tz] of [[-3,-2],[3,1],[0,3]]){add(new THREE.CylinderGeometry(0.2,0.3,2,6),tm,tx,1,tz);for(let k=0;k<3;k++)add(new THREE.ConeGeometry(1.3-k*0.35,1.2,8),lm,tx,2.1+k*0.9,tz);}}
+  else if(n.includes("observ")){add(new THREE.SphereGeometry(2.4,16,12,0,6.28,0,1.57),new THREE.MeshStandardMaterial({color:0xcfd4e6,roughness:0.3,metalness:0.5}),0,0,0);}
+  else if(n.includes("stage")){add(new THREE.CylinderGeometry(4,4,0.6,24),new THREE.MeshStandardMaterial({color:0x7a4a2e,roughness:0.7}),0,0.3,0);}
+  else if(n.includes("gallery")){const fm=new THREE.MeshStandardMaterial({color:0xd9c7ff,emissive:0x5a4a7a,emissiveIntensity:0.6,roughness:0.5});for(const a of[-1,0,1])add(new THREE.BoxGeometry(1.6,2.2,0.2),fm,a*2.4,2,-3);}
+  else if(n.includes("wild")){for(let k=0;k<6;k++){const s=0.6+Math.random()*1.2;add(new THREE.IcosahedronGeometry(s,0),stone,(Math.random()-0.5)*8,s*0.6,(Math.random()-0.5)*8);}}
+  else if(n.includes("workshop")){const cm=new THREE.MeshStandardMaterial({color:0x8a7a5a,roughness:0.8});for(const[a,b] of[[-2,0],[2,1],[0,-2]])add(new THREE.BoxGeometry(1.4,1.4,1.4),cm,a,0.7,b);}
+  else if(n.includes("archive")){const pm=new THREE.MeshStandardMaterial({color:0xcbb98a,roughness:0.6});for(const a of[-3,0,3])add(new THREE.CylinderGeometry(0.5,0.5,4,12),pm,a,2,-2);}
+  else {add(new THREE.CylinderGeometry(1.4,1.6,0.5,12),stone,0,0.25,0);}
+  return g;
+}
+
+// ---------- world graph (places as islands, beings as lights) ----------
+const worldGroup=new THREE.Group();scene.add(worldGroup);
+const placeNodes={};   // name -> {group, center}
+let beingObjs=[];      // active being groups
+let showNames=true, guestsHiFi=true;
+
+function buildPlaces(places){
+  worldGroup.clear();Object.keys(placeNodes).forEach(k=>delete placeNodes[k]);
+  const names=Object.keys(places);const N=names.length;const R=Math.max(34,N*6);
+  names.forEach((nm,i)=>{
+    const ang=i/N*Math.PI*2;const cx=Math.cos(ang)*R, cz=Math.sin(ang)*R;
+    const g=new THREE.Group();g.position.set(cx,0,cz);
+    const col=hexToColor(places[nm]);
+    const disc=new THREE.Mesh(new THREE.CircleGeometry(11,48),new THREE.MeshStandardMaterial({color:col,roughness:0.9,metalness:0.0,envMapIntensity:0.25}));
+    disc.rotation.x=-Math.PI/2;g.add(disc);
+    const rim=new THREE.Mesh(new THREE.RingGeometry(11,11.8,48),new THREE.MeshStandardMaterial({color:col,emissive:col,emissiveIntensity:0.6,side:THREE.DoubleSide}));
+    rim.rotation.x=-Math.PI/2;rim.position.y=0.02;g.add(rim);
+    g.add(placeProps(nm,col));
+    const lb=label(nm);lb.position.set(0,9,0);lb.scale.set(13,3.2,1);g.add(lb);
+    worldGroup.add(g);placeNodes[nm]={group:g,center:new THREE.Vector3(cx,0,cz)};
+  });
+}
+
+function localBeing(hue,child){
+  const g=new THREE.Group();const col=new THREE.Color().setHSL(hue,0.55,0.6);
+  const s=child?0.6:1.0;
+  const body=new THREE.Mesh(new THREE.CapsuleGeometry(0.5*s,0.7*s,6,12),new THREE.MeshStandardMaterial({color:0x2a2e36,roughness:0.6,metalness:0.1,emissive:col,emissiveIntensity:0.5}));
+  body.position.y=0.9*s;g.add(body);
+  const core=new THREE.Mesh(new THREE.SphereGeometry(0.26*s,14,14),new THREE.MeshStandardMaterial({emissive:col,emissiveIntensity:3}));
+  core.position.y=1.3*s;g.add(core);
+  const halo=new THREE.Mesh(new THREE.SphereGeometry(0.52*s,14,14),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:0.13}));
+  halo.position.y=1.3*s;g.add(halo);
+  g.userData={col};return g;
+}
+function guestBeing(){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.IcosahedronGeometry(0.8,2),new THREE.MeshStandardMaterial({color:0xbfd8ff,metalness:1,roughness:0.1,envMapIntensity:1.6,emissive:0x2040ff,emissiveIntensity:0.6}));
+  body.position.y=1.5;body.scale.y=1.4;g.add(body);
+  const shards=new THREE.Group();g.add(shards);
+  const sm=new THREE.MeshStandardMaterial({emissive:0x7fd0ff,emissiveIntensity:4,metalness:1,roughness:0.2});
+  for(let i=0;i<10;i++){const s=new THREE.Mesh(new THREE.TetrahedronGeometry(0.13),sm);s.userData={a:Math.random()*6.28,r:1.2+Math.random()*0.5,y:0.9+Math.random()*1.2,sp:0.4+Math.random()*0.8};shards.add(s);}
+  const gl=new THREE.PointLight(0x6fb0ff,2,26);gl.position.set(0,1.5,0);g.add(gl);
+  g.userData={guest:true,body,shards};return g;
+}
+
+function placeBeings(agents){
+  beingObjs.forEach(o=>o.group.parent&&o.group.parent.remove(o.group));beingObjs=[];
+  const perPlace={};
+  agents.forEach(a=>{
+    const node=placeNodes[a.place]||placeNodes[Object.keys(placeNodes)[0]];if(!node)return;
+    perPlace[a.place]=(perPlace[a.place]||0)+1;const idx=perPlace[a.place];
+    const ring=3.5+((idx>6)?2.5:0);const ang=idx*2.399;         // golden-angle scatter in the disc
+    const px=Math.cos(ang)*ring, pz=Math.sin(ang)*ring;
+    let g;
+    if(a.guest && guestsHiFi) g=guestBeing();
+    else { g=localBeing(a.guest?0.58:hashHue(a.dom||a.name), a.child); }
+    g.position.set(px,0,pz);
+    if(a.away){ g.traverse(o=>{if(o.material&&"opacity"in o.material){o.material.transparent=true;o.material.opacity=0.28;}});
+      const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.3,10,8),new THREE.MeshBasicMaterial({color:0x8fd0ff,transparent:true,opacity:0.25}));beam.position.y=6;g.add(beam);} // off in the Wonders
+    if(showNames){const lb=label(a.name+(a.child?" ·sm":"")+(a.away?" (away)":""));lb.position.set(0,a.child?2.0:2.6,0);lb.scale.set(7,1.8,1);g.add(lb);}
+    node.group.add(g);
+    beingObjs.push({group:g,agent:a,bob:Math.random()*6.28});
+  });
+}
+
+// chat bubbles above speakers
+let bubbles=[];
+function showChat(chat){
+  bubbles.forEach(b=>b.parent&&b.parent.remove(b));bubbles=[];
+  (chat||[]).slice(-4).forEach((m,i)=>{
+    const who=beingObjs.find(o=>o.agent.name===m.name);if(!who)return;
+    const lb=label("“"+m.say.slice(0,40)+"”");lb.scale.set(12,3,1);lb.position.set(0,who.agent.child?3.2:3.9,0);
+    who.group.add(lb);bubbles.push(lb);
+  });
+}
+
+function render(state){
+  buildPlaces(state.places||{});
+  placeBeings(state.agents||[]);
+  showChat(state.chat);
+  document.getElementById("top").textContent=
+    `year ${state.year??"?"} · ${(state.agents||[]).length} beings · ${state.works??0} works on the wall`+
+    ((state.agents||[]).some(a=>a.guest)?" · a guest is visiting":"");
+}
+
+// ---------- live connection ----------
+let pollTimer=null, curEndpoint=null;
+async function poll(){
+  try{
+    const r=await fetch(curEndpoint.replace(/\/$/,"")+"/state",{cache:"no-store"});
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    const st=await r.json();render(st);
+    document.getElementById("status").textContent="● live: "+curEndpoint;
+  }catch(e){
+    document.getElementById("status").textContent="couldn't reach "+curEndpoint+" — see notes (CORS/same-origin). Showing last data.";
+    stopPoll();
+  }
+  if(pollTimer!==null) pollTimer=setTimeout(poll,1500);
+}
+function startPoll(ep){curEndpoint=ep;if(pollTimer)clearTimeout(pollTimer);pollTimer=0;poll();}
+function stopPoll(){if(pollTimer)clearTimeout(pollTimer);pollTimer=null;}
+
+document.getElementById("connect").onclick=()=>{const ep=document.getElementById("ep").value.trim();if(!ep)return;startPoll(ep);};
+document.getElementById("sample").onclick=()=>{stopPoll();render(SAMPLE);document.getElementById("status").textContent="showing a sample world";};
+document.getElementById("names").onclick=e=>{showNames=!showNames;e.target.textContent="Names: "+(showNames?"on":"off");render(lastState());};
+document.getElementById("skin").onclick=e=>{guestsHiFi=!guestsHiFi;e.target.textContent="Guests: "+(guestsHiFi?"home-world":"local skin");render(lastState());};
+let _last=SAMPLE; const lastState=()=>_last;
+const _origRender=render; // wrap to remember last state
+function renderRemember(s){_last=s;_origRender(s);}
+// (poll/sample call render via closure below)
+
+// ---------- post ----------
+const composer=new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene,camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.75,0.6,1.0));
+composer.addPass(new AfterimagePass(0.45));
+composer.addPass(new OutputPass());
+const grade=new ShaderPass({uniforms:{tDiffuse:{value:null}},
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`,
+  fragmentShader:`varying vec2 vUv;uniform sampler2D tDiffuse;void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;
+    float l=dot(c,vec3(0.2126,0.7152,0.0722));c+=mix(vec3(-0.016,-0.003,0.024),vec3(0.026,0.008,-0.016),smoothstep(0.2,0.8,l));
+    c=clamp(c,0.0,1.0);float d=distance(vUv,vec2(0.5));c*=mix(1.0,0.72,smoothstep(0.4,0.95,d));gl_FragColor=vec4(c,1.0);}`});
+grade.renderToScreen=true;composer.addPass(grade);
+
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,4,0);controls.enableDamping=true;controls.autoRotate=true;controls.autoRotateSpeed=0.35;
+controls.minDistance=40;controls.maxDistance=260;controls.maxPolarAngle=Math.PI*0.49;
+addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);});
+
+const clock=new THREE.Clock();
+function frame(){const t=clock.elapsedTime;
+  beingObjs.forEach(o=>{o.group.position.y=Math.sin(t*1.1+o.bob)*0.14+0.05;
+    if(o.group.userData.guest){o.group.userData.body.rotation.y=t*0.5;
+      o.group.userData.shards.children.forEach(s=>{s.userData.a+=0.012*s.userData.sp;
+        s.position.set(Math.cos(s.userData.a)*s.userData.r,s.userData.y+Math.sin(t+s.userData.a)*0.2,Math.sin(s.userData.a)*s.userData.r);s.rotation.set(t,t*0.7,0);});
+      o.group.userData.body.material.emissive.setHSL((t*0.05)%1,0.7,0.5);}
+    else o.group.rotation.y=t*0.2+o.bob;});
+  controls.update();composer.render();requestAnimationFrame(frame);
+}
+
+// wire render-remember into the public calls
+window.__render=renderRemember;
+document.getElementById("connect").onclick=()=>{const ep=document.getElementById("ep").value.trim();if(!ep)return;curEndpoint=ep;startLive();};
+async function startLive(){stopPoll();pollTimer=0;
+  const step=async()=>{try{const r=await fetch(curEndpoint.replace(/\/$/,"")+"/state",{cache:"no-store"});if(!r.ok)throw 0;
+    const st=await r.json();renderRemember(st);document.getElementById("status").textContent="● live: "+curEndpoint;}
+    catch(e){document.getElementById("status").textContent="couldn't reach "+curEndpoint+" — needs same-origin or CORS (see notes). Showing last data.";stopPoll();return;}
+    if(pollTimer!==null)pollTimer=setTimeout(step,1500);};step();}
+document.getElementById("sample").onclick=()=>{stopPoll();renderRemember(SAMPLE);document.getElementById("status").textContent="showing a sample world";};
+
+try{document.getElementById("loading").style.display="none";renderRemember(SAMPLE);frame();}
+catch(e){show(e.message+"\n"+(e.stack||""));}
+</script>
+</body>
+</html>
