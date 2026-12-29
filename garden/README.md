@@ -19,6 +19,12 @@ unfreezing anything.
 - `garden_picker.html` — a Browse + Compose page: see every asset, or compose a place
   by planting items into a live scene with the scenic meter updating by the same rules.
 
+- `live.py` — switches the garden on in a running habitat. Nothing to set up: start with
+  `python habitat.py --serve 8765` and the beings start planting. Travelers who saw a wonder
+  bring a seed home. With `--save world.json` the garden is kept in `world.garden.json`, and
+  `--load` brings it back. It has its own random numbers and never touches a being's memories,
+  so the same seed gives the same world with or without the garden.
+
 ## Design notes
 - **Caps:** `DECOR_CAP_PER_PLACE` (8) and `PER_AGENT_PLANTS` (3) bound how much can be
   planted — the walls are in the code, not the inhabitant's restraint.

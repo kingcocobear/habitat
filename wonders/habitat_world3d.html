@@ -155,12 +155,17 @@ function placeProps(name,color){
 
 // ---------- world graph (places as islands, beings as lights) ----------
 const worldGroup=new THREE.Group();scene.add(worldGroup);
+// free the graphics memory of something we are about to replace (this page redraws every 1.5 s, for hours)
+function drop(o){if(o.parent)o.parent.remove(o);o.traverse(x=>{if(x.isMesh)x.geometry.dispose();
+  if(x.material){if(x.material.map)x.material.map.dispose();x.material.dispose();}});}
 const placeNodes={};   // name -> {group, center}
 let beingObjs=[];      // active being groups
 let showNames=true, guestsHiFi=true;
 
+let placesKey=null, gardenKey=null;
 function buildPlaces(places){
-  worldGroup.clear();Object.keys(placeNodes).forEach(k=>delete placeNodes[k]);
+  const k=JSON.stringify(places);if(k===placesKey)return;placesKey=k;gardenKey=null;   // same places: leave them standing
+  [...worldGroup.children].forEach(drop);beingObjs=[];gardenObjs=[];Object.keys(placeNodes).forEach(k=>delete placeNodes[k]);
   const names=Object.keys(places);const N=names.length;const R=Math.max(34,N*6);
   names.forEach((nm,i)=>{
     const ang=i/N*Math.PI*2;const cx=Math.cos(ang)*R, cz=Math.sin(ang)*R;
@@ -199,7 +204,7 @@ function guestBeing(){
 }
 
 function placeBeings(agents){
-  beingObjs.forEach(o=>o.group.parent&&o.group.parent.remove(o.group));beingObjs=[];
+  const bobs={};beingObjs.forEach(o=>{bobs[o.agent.name]=o.bob;drop(o.group);});beingObjs=[];
   const perPlace={};
   agents.forEach(a=>{
     const node=placeNodes[a.place]||placeNodes[Object.keys(placeNodes)[0]];if(!node)return;
@@ -214,12 +219,13 @@ function placeBeings(agents){
       const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.3,10,8),new THREE.MeshBasicMaterial({color:0x8fd0ff,transparent:true,opacity:0.25}));beam.position.y=6;g.add(beam);} // off in the Wonders
     if(showNames){const lb=label(a.name+(a.child?" ·sm":"")+(a.away?" (away)":""));lb.position.set(0,a.child?2.0:2.6,0);lb.scale.set(7,1.8,1);g.add(lb);}
     node.group.add(g);
-    beingObjs.push({group:g,agent:a,bob:Math.random()*6.28});
+    beingObjs.push({group:g,agent:a,bob:bobs[a.name]??Math.random()*6.28});
   });
 }
 
 // ---------- garden decor / trees / plants (from /garden), drawn as simple 3D ----------
-let gardenObjs=[];
+let gardenObjs=[], gardenLights=0;
+const MAX_GARDEN_LIGHTS=8;   // plants past this still glow, they just don't light the ground (real lights are costly)
 function gardenItem3D(it){
   const g=new THREE.Group();const pal=it.palette||{};
   const leaf=pal.leaf||"#6f9f5a",trunk=pal.trunk||"#5a4634",bloom=pal.bloom||"#d08ab0";
@@ -242,7 +248,7 @@ function gardenItem3D(it){
   } else { // decor
     const red=M("#b4452f",{roughness:0.6}),stone=M("#6b6256",{roughness:1.0}),
       warm=new THREE.MeshStandardMaterial({color:0x201810,emissive:0xffb84a,emissiveIntensity:4});
-    switch(it.glyph){
+    switch(it.key||it.glyph){   // the catalog's glyph names differ from these; its keys match
       case "torii_gate": for(const dx of[-0.5,0.5])add(new THREE.CylinderGeometry(0.08,0.09,1.6,8),red,dx,0.8,0);
         add(new THREE.BoxGeometry(1.5,0.15,0.18),red,0,1.6,0);add(new THREE.BoxGeometry(1.2,0.1,0.15),red,0,1.35,0);break;
       case "stone_lantern": case "pagoda_lantern":
@@ -254,17 +260,28 @@ function gardenItem3D(it){
       case "water_basin": case "pool": case "reflecting_pool":
         {const w=add(new THREE.CircleGeometry(0.6,24),M("#183a4a",{roughness:0.08,metalness:0.6,envMapIntensity:1}),0,0.05,0);w.rotation.x=-Math.PI/2;break;}
       case "fire_lantern": case "string_lights": case "paper_lanterns": add(new THREE.SphereGeometry(0.16,10,10),warm,0,0.6,0);break;
-      case "bench": add(new THREE.BoxGeometry(0.7,0.08,0.3),M("#7a5a3a"),0,0.35,0);break;
+      case "bamboo_fence": case "split_rail": case "picket_fence":
+        {const w=M(it.key==="picket_fence"?"#e4e0d6":"#8a7a4a");for(const dx of[-0.6,-0.2,0.2,0.6])add(new THREE.BoxGeometry(0.08,0.7,0.06),w,dx,0.35,0);
+         for(const y of[0.22,0.52])add(new THREE.BoxGeometry(1.4,0.06,0.05),w,0,y,0);break;}
+      case "wildflower_bed": case "flower_pots": case "herb_bed": case "trellis_arch":
+        for(let k=0;k<5;k++){const dx=(k-2)*0.24;add(new THREE.CylinderGeometry(0.02,0.02,0.4,5),M("#5f7f4e"),dx,0.2,(k%2)*0.2);
+          add(new THREE.SphereGeometry(0.09,8,8),M(["#b4452f","#e8b24a","#8a76c0"][k%3]),dx,0.45,(k%2)*0.2);}break;
+      case "birdhouse": case "birdbath": case "beehive":
+        add(new THREE.CylinderGeometry(0.05,0.07,0.8,8),stone,0,0.4,0);
+        if(it.key==="birdbath")add(new THREE.CylinderGeometry(0.32,0.2,0.12,16),stone,0,0.85,0);
+        else add(new THREE.ConeGeometry(0.26,0.5,it.key==="birdhouse"?4:14),M("#b08a4a"),0,1.0,0);break;
+      case "garden_bench": case "bench": add(new THREE.BoxGeometry(0.7,0.08,0.3),M("#7a5a3a"),0,0.35,0);break;
       case "raked_sand": case "sand_circle": case "gravel_path":
         {const s=add(new THREE.CircleGeometry(0.8,24),M("#b9ad92",{roughness:1}),0,0.03,0);s.rotation.x=-Math.PI/2;break;}
-      default: for(let k=0;k<3;k++){const sz=0.14+Math.random()*0.16;add(new THREE.IcosahedronGeometry(sz,0),stone,(k-1)*0.22,sz*0.6,0);}
+      default: for(let k=0;k<3;k++){const sz=0.17+((k*7)%3)*0.05;add(new THREE.IcosahedronGeometry(sz,0),stone,(k-1)*0.22,sz*0.6,0);}
     }
   }
-  if(glow){const L=new THREE.PointLight(new THREE.Color(bloom||leaf),0.8,6);L.position.y=0.8;g.add(L);}
+  if(glow&&gardenLights<MAX_GARDEN_LIGHTS){gardenLights++;const L=new THREE.PointLight(new THREE.Color(bloom||leaf),0.8,6);L.position.y=0.8;g.add(L);}
   return g;
 }
 function placeGarden(feed){
-  gardenObjs.forEach(o=>o.parent&&o.parent.remove(o));gardenObjs=[];
+  const k=JSON.stringify(feed||{});if(k===gardenKey)return;gardenKey=k;
+  gardenObjs.forEach(drop);gardenObjs=[];gardenLights=0;
   const places=(feed&&feed.places)||feed||{};
   Object.keys(places).forEach(pn=>{
     const node=placeNodes[pn];if(!node)return;
@@ -364,7 +381,8 @@ async function startLive(){stopPoll();pollTimer=0;
     if(pollTimer!==null)pollTimer=setTimeout(step,1500);};step();}
 document.getElementById("sample").onclick=()=>{stopPoll();renderRemember(SAMPLE,SAMPLE_GARDEN);document.getElementById("status").textContent="showing a sample world";};
 
-try{document.getElementById("loading").style.display="none";renderRemember(SAMPLE,SAMPLE_GARDEN);frame();}
+try{document.getElementById("loading").style.display="none";renderRemember(SAMPLE,SAMPLE_GARDEN);frame();
+  if(/^\/(3d|world3d)$/.test(location.pathname)){curEndpoint=location.origin;document.getElementById("ep").value=curEndpoint;startLive();}}   // the habitat itself served this page: show the real world
 catch(e){show(e.message+"\n"+(e.stack||""));}
 </script>
 </body>

@@ -281,6 +281,34 @@ def install(world):
         with world.lock: raw()
     world.tick = locked
 
+# ------------------------------------------------------------------ the garden and the 3D view (both optional)
+HERE = os.path.dirname(os.path.abspath(__file__))
+THREE_DIR, THREE_CDN = os.path.join(HERE, "wonders", "vendor", "three"), "https://cdn.jsdelivr.net/npm/three@0.160.0/"
+
+def three_files():
+    """{url: file} for our own copy of three.js. Only files listed here are ever served, whatever a request asks for."""
+    out = {}
+    for d, _, names in os.walk(THREE_DIR):
+        for n in names:
+            if n.endswith(".js"):
+                p = os.path.join(d, n); out["/vendor/three/" + os.path.relpath(p, THREE_DIR).replace(os.sep, "/")] = p
+    return out
+
+def page_3d():
+    """The 3D page, pointed at our copy of three.js. The security header only allows scripts from this address, and it works offline."""
+    with open(os.path.join(HERE, "wonders", "habitat_world3d.html"), encoding="utf-8") as f: page = f.read()
+    return (page.replace(THREE_CDN + "build/three.module.js", "/vendor/three/three.module.min.js")
+                .replace(THREE_CDN + "examples/jsm/", "/vendor/three/addons/")).encode()
+
+def attach_garden(world, load_path=None):
+    """Switch on garden/live.py if the garden folder is here. Returns a line to print, or None."""
+    import importlib.util
+    path = os.path.join(HERE, "garden", "live.py")
+    if not os.path.exists(path): return None
+    spec = importlib.util.spec_from_file_location("habitat_garden_live", path)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m.attach(world, load_path)
+
 # ------------------------------------------------------------------ live viewer for humans (read only)
 VIEWER = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Habitat Live</title><style>
@@ -404,7 +432,7 @@ def serve(world, port, host="127.0.0.1"):
     # shared/multi-user box without first adding a shared-token check (see the Hearth
     # viewer's X-Hearth-Token for the pattern), because any local program could
     # otherwise join as a guest, speak, or drive visitors.
-    install(world)
+    install(world); three = three_files()
     class H(BaseHTTPRequestHandler):
         def log_message(s, *a): pass
         def _sec(s, html=False):                                    # defence-in-depth response headers
@@ -435,15 +463,18 @@ def serve(world, port, host="127.0.0.1"):
                 s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8")
                 s._sec(html=True); s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
             if u.path in ("/3d", "/world3d"):                              # the high-fidelity 3D view of the live world
-                try:
-                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wonders", "habitat_world3d.html"), "rb") as f: b = f.read()
+                try: b = page_3d()
                 except OSError:
                     return s._send(404, {"error": "wonders/habitat_world3d.html is missing"})
                 s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8")
                 s._sec(html=True); s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
+            if u.path in three:                                           # our own copy of three.js, for the 3D view
+                with open(three[u.path], "rb") as f: b = f.read()
+                s.send_response(200); s.send_header("Content-Type", "text/javascript; charset=utf-8")
+                s._sec(); s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
             if u.path == "/garden":                                       # optional decor layer, if a Garden is attached (world.garden)
                 g = getattr(world, "garden", None)
-                feed = g.render_feed() if (g is not None and hasattr(g, "render_feed")) else {}
+                with world.lock: feed = g.render_feed() if (g is not None and hasattr(g, "render_feed")) else {}
                 return s._send(200, {"places": feed})
             if u.path == "/state":
                 now = time.time()
@@ -606,7 +637,12 @@ def serve(world, port, host="127.0.0.1"):
 
 def setup(world, args):
     """Called from habitat.py's command line."""
-    install(world); notes = []
+    notes = []
+    if getattr(world, "lock", None) is None:             # the garden goes on first, so the world's lock covers it too
+        try: line = attach_garden(world, getattr(args, "load", None))
+        except Exception as e: line = f"the garden could not start: {e}"
+        if line: notes.append(line)
+    install(world)
     if getattr(args, "ai", None):
         for nm in [n for n in (args.ai_names or "Olmo").split(",") if n.strip()][:MAX_GUESTS]:
             a = add_guest(world, nm, OllamaMind(args.ai, args.ollama_url))
@@ -614,4 +650,6 @@ def setup(world, args):
     if getattr(args, "serve", None):
         try: serve(world, args.serve); notes.append(f"guest door open on http://127.0.0.1:{args.serve} (see guests.py)")
         except OSError as e: notes.append(f"could not open the guest door on port {args.serve}: {e}")
+        else:
+            if os.path.exists(os.path.join(HERE, "wonders", "habitat_world3d.html")): notes.append(f"3D view with the garden: http://127.0.0.1:{args.serve}/3d")
     return notes
