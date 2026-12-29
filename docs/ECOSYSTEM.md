@@ -10,7 +10,7 @@ the layers changes the core; they all just read the same feeds.
   and, additively, `GET /garden` and the `/3d` route. 6.2 is frozen; everything else is
   additive.
 - **garden/** — the decor layer (areas, ornaments, trees, plants + foraged space-flora).
-  `garden.py` exposes `render_feed()`; attach it with `world.garden = Garden()`.
+  `garden.py` exposes `render_feed()`; `live.py` attaches it when the habitat starts with `--serve` or `--ai`.
 - **wonders/** — high-fidelity WebGL presentation skins that read the core's feeds:
   - `space.html` — the deep-space flight (the Wonders) inhabitants journey to.
   - `habitat_hifi.html` — "a visitor arrives": graphics as a swappable skin.

@@ -103,6 +103,8 @@ class Garden:
         out = []
         for store, _kind in ((self.decor, "decor"), (self.trees, "tree"), (self.plants, "plant")):
             for key, meta in store.items():
+                if meta.get("found_offworld"):
+                    continue                     # off-world species only arrive as foraged seeds
                 if styles is None or meta.get("style") in styles:
                     out.append(key)
         return out
@@ -278,11 +280,17 @@ class Garden:
     # ---- persistence ----
 
     def to_json(self):
-        return json.dumps({"plots": self.plots, "seq": self._seq})
+        exotics = {k: v for k, v in self.plants.items() if k.startswith("exotic_")}      # species invented in this world
+        return json.dumps({"plots": self.plots, "seq": self._seq, "seeds": self.seed_bank,
+                           "exotics": exotics, "exotic_n": self._exotic_n})
 
     def load_json(self, s):
         d = json.loads(s)
         self.plots, self._seq = d.get("plots", {}), d.get("seq", 0)
+        self.seed_bank, self._exotic_n = d.get("seeds", []), d.get("exotic_n", 0)      # older saves have none of these
+        self.plants.update(d.get("exotics", {}))
+        for plot in self.plots.values():
+            for p in plot: self._lookup(p["key"])                                       # fail now, not while drawing
         return self
 
 

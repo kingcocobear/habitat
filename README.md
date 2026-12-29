@@ -19,6 +19,8 @@ their needs and personalities, learn skills, remember, and have children with
 | `perception_test.py` | Habitat Perception Experiment 001: shows an AI the same place four ways (picture, picture made of 1s and 0s, text grid map, plain words) and scores which way it understands best, for how many tokens. Run `python perception_test.py --selftest`, then `--model YOUR_MODEL` |
 | `classroom_sight.py` | Nora-style seeing for the digital classroom: a sight cone inside the room, a board read by a small vision model only when it changes, an optional webcam watcher for raised hands, and a watcher loop that lets the teacher stop mid-lesson. Run `python classroom_sight.py --demo` |
 | `test_classroom_sight.py` | Checks for `classroom_sight.py`. Run `python test_classroom_sight.py` |
+| `garden/` | The garden: plants, ornaments and seeds from space. It grows by itself when you start with `--serve` (see `garden/README.md`) |
+| `test_garden_live.py` | Checks for the running garden and the 3D view. Run `python test_garden_live.py` |
 | `gallery_example.html` | A finished example gallery from a 30,000-tick world. Open it in any browser, no Python needed. Press *listen* to hear the songs |
 | `habitat_observe.html` | A separate browser experiment: do simple agents develop shared rhythm, "dialects," and groups? Open it in any browser |
 | `README_IF_YOU_FIND_THIS.txt` | A plain-language note for anyone who finds this archive later |
@@ -113,6 +115,8 @@ rate-limited), cannot take over existing beings, are capped at 8, and the door l
 ## Live viewer (added)
 With `--serve 8765`, open http://127.0.0.1:8765/ in any browser to watch the habitat live with pixel people, click a being
 to inspect it, and click a name in the chat to jump to them. Read only for viewers. It listens on this computer only.
+
+For the 3D view, open http://127.0.0.1:8765/3d. It shows the real world and its garden, and works without internet.
 
 Visitor (in the live viewer): walk with WASD or arrows (or tap the ground), Space to jump, Shift to roll, E to wave at a nearby being.
 Waving is the only thing a human visitor can change in the world: it lifts that being's loneliness a little and becomes a memory.
