@@ -199,3 +199,6 @@ python classroom_sight.py --demo --camera            # watch your real webcam fo
 python test_classroom_sight.py
 ```
 If kids use the classroom, leave the camera off or keep everything on this computer, as it is by default.
+
+## Ecosystem
+How the core, the garden, the Wonders renderers, the Switchboard and the Hearth bridge connect: see [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
