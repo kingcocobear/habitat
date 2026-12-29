@@ -252,6 +252,29 @@ class Garden:
                 "calm and composed" if scenic < 0.85 else
                 "strikingly serene")
 
+    # ---- render feed: self-contained data for a 3D/visual client ----
+
+    def render_feed(self):
+        """Per-place list of planted items with everything a renderer needs to draw them
+        (kind, name, scenic, who planted it, style, and the shape/palette fields), so a
+        client doesn't need the catalog file. Shape: {place: [ {..item..}, ... ]}."""
+        out = {}
+        for place, items in self.plots.items():
+            lst = []
+            for p in items:
+                kind, meta = self._lookup(p["key"])
+                entry = {"key": p["key"], "kind": kind, "name": meta.get("name", p["key"]),
+                         "scenic": meta.get("scenic", 0.3), "by": p.get("by"),
+                         "style": meta.get("style"), "offworld": bool(meta.get("found_offworld"))}
+                if kind == "tree":
+                    entry["canopy"] = meta.get("canopy"); entry["palette"] = meta.get("palette")
+                else:
+                    entry["glyph"] = meta.get("glyph"); entry["palette"] = meta.get("palette")
+                lst.append(entry)
+            if lst:
+                out[place] = lst
+        return out
+
     # ---- persistence ----
 
     def to_json(self):

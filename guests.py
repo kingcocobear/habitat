@@ -434,6 +434,17 @@ def serve(world, port, host="127.0.0.1"):
                     return s._send(404, {"error": "pencil_lab.html is missing"})
                 s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8")
                 s._sec(html=True); s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
+            if u.path in ("/3d", "/world3d"):                              # the high-fidelity 3D view of the live world
+                try:
+                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wonders", "habitat_world3d.html"), "rb") as f: b = f.read()
+                except OSError:
+                    return s._send(404, {"error": "wonders/habitat_world3d.html is missing"})
+                s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8")
+                s._sec(html=True); s.send_header("Content-Length", str(len(b))); s.end_headers(); return s.wfile.write(b)
+            if u.path == "/garden":                                       # optional decor layer, if a Garden is attached (world.garden)
+                g = getattr(world, "garden", None)
+                feed = g.render_feed() if (g is not None and hasattr(g, "render_feed")) else {}
+                return s._send(200, {"places": feed})
             if u.path == "/state":
                 now = time.time()
                 h = _h()
